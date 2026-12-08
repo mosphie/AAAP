@@ -1,0 +1,77 @@
+rules_version = '2';
+
+// AAAP security rules. Paste this whole file into
+// Firebase console → Firestore Database → Rules, then press Publish.
+//
+// Two things to keep in sync with config.js:
+//   1. ADMIN EMAIL in isAdmin() below = adminEmails in config.js
+//   2. 0.10 in validOrder() below      = commissionRate in config.js
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function isAdmin() {
+      return signedIn() && request.auth.token.email in ['you@example.com'];
+    }
+    function onlyChanges(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    // Public profile: name, suburb, bio. Anyone can read; only you can write yours.
+    match /profiles/{uid} {
+      allow read: if true;
+      allow write: if signedIn() && me() == uid;
+    }
+
+    // Private details (phone, email): only you.
+    match /private/{uid} {
+      allow read, write: if signedIn() && me() == uid;
+    }
+
+    // Listings: anyone can browse. Only the seller edits or deletes.
+    // Other signed-in people may only reserve an available item for themselves,
+    // or release an item they reserved.
+    match /listings/{id} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.sellerId == me()
+        && request.resource.data.status == 'available'
+        && request.resource.data.price is int && request.resource.data.price >= 0;
+      allow update: if signedIn() && (
+        (resource.data.sellerId == me() && request.resource.data.sellerId == me())
+        || (onlyChanges(['status', 'buyerId', 'updatedAt'])
+            && resource.data.status == 'available'
+            && request.resource.data.status == 'reserved'
+            && request.resource.data.buyerId == me())
+        || (onlyChanges(['status', 'buyerId', 'updatedAt'])
+            && resource.data.buyerId == me()
+            && request.resource.data.status == 'available'
+            && request.resource.data.buyerId == null)
+      );
+      allow delete: if signedIn() && (resource.data.sellerId == me() || isAdmin());
+    }
+
+    // Orders: visible to the buyer, the seller and admins.
+    function validOrder() {
+      let o = request.resource.data;
+      return o.buyerId == me()
+        && o.sellerId != me()
+        && o.status == 'pending'
+        && o.price is int && o.price >= 0
+        && o.commission == math.round(o.price * 0.10)
+        && o.total == o.price + o.deliveryFee
+        && o.sellerPayout == o.price - o.commission + o.deliveryFee;
+    }
+    match /orders/{id} {
+      allow read: if signedIn() && (resource.data.buyerId == me() || resource.data.sellerId == me() || isAdmin());
+      allow create: if signedIn() && validOrder();
+      allow update: if signedIn() && onlyChanges(['status', 'sellerPhone', 'updatedAt']) && (
+        resource.data.sellerId == me()
+        || (resource.data.buyerId == me() && resource.data.status == 'pending' && request.resource.data.status == 'cancelled')
+      );
+      allow delete: if isAdmin();
+    }
+  }
+}
