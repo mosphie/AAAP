@@ -1,29 +1,37 @@
 // ============================================================
-//  AAAP settings — the only file you need to edit.
+//  AAT — Anything Anywhere Anytime
+//  Settings. This is the only file you normally need to edit.
 // ============================================================
 
-window.AAAP_CONFIG = {
-  // App name and tagline shown in the header.
-  appName: "AAAP",
-  tagline: "Post anything. Pick it up or get it delivered.",
+window.AAT_CONFIG = {
+  appName: "AAT",
+  fullName: "Anything Anywhere Anytime",
+  tagline: "Whatever you need, find it nearby.",
 
-  // Currency used for every price.
   currency: "AUD",
   locale: "en-AU",
 
-  // Commission the app keeps from each sale (0.10 = 10% of the item price).
-  // It is taken from the seller's payout. Delivery fees go to the seller in full.
+  // ---- Fees (shown to everyone before checkout) ----
+  // Provider commission: taken from the provider's payout.
   commissionRate: 0.10,
+  // Consumer service fee: added to what the consumer pays.
+  serviceFeeRate: 0.05,
+  // Minimum consumer service fee in cents (0 = no minimum). Helps tiny orders cover costs.
+  minServiceFeeCents: 0,
+  //  If you change any of these three numbers, change them in firestore.rules too.
 
-  // Email addresses that can see the "Earnings" page (your commission totals).
-  // Use the same email you register with in the app.
+  // Default map / search centre before someone shares their location (Sydney CBD).
+  defaultLocation: { lat: -33.8688, lng: 151.2093, label: "Sydney NSW" },
+
+  // Emails that can open the Admin dashboard. Must match isAdmin() in firestore.rules.
   adminEmails: ["you@example.com"],
 
-  // ----------------------------------------------------------
-  //  LIVE MODE (shared accounts and listings for everyone)
-  //  Leave as null to run in DEMO MODE (data stays in each browser).
-  //  To go live, paste your Firebase web config here — see README.md, Part 2.
-  // ----------------------------------------------------------
+  // Popular searches shown on the home screen.
+  popularSearches: ["marshmallows", "ice", "drill", "ladder", "lawn mowing", "projector", "pressure washer", "tent"],
+
+  // ---- LIVE MODE ----
+  // null = DEMO MODE (data stays in each person's browser).
+  // Paste your Firebase web config here to share one marketplace with everyone (README Part 2).
   firebase: null
   // firebase: {
   //   apiKey: "....",

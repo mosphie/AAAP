@@ -1,77 +1,154 @@
 rules_version = '2';
 
-// AAAP security rules. Paste this whole file into
-// Firebase console → Firestore Database → Rules, then press Publish.
+// AAT security rules.
+// Paste this whole file into Firebase console → Firestore Database → Rules, then press Publish.
 //
-// Two things to keep in sync with config.js:
-//   1. ADMIN EMAIL in isAdmin() below = adminEmails in config.js
-//   2. 0.10 in validOrder() below      = commissionRate in config.js
+// Keep these in step with config.js:
+//   ADMIN EMAILS   → the list in isAdmin()                      (adminEmails)
+//   0.10           → provider commission in fees()              (commissionRate)
+//   0.05           → consumer service fee in fees()             (serviceFeeRate)
+//   0  (3 places) → minimum service fee in cents in fees()     (minServiceFeeCents)
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() { return request.auth != null; }
     function me() { return request.auth.uid; }
-    function isAdmin() {
-      return signedIn() && request.auth.token.email in ['you@example.com'];
-    }
-    function onlyChanges(keys) {
-      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
-    }
+    function isAdmin() { return signedIn() && request.auth.token.email in ['you@example.com']; }
+    function suspended() { return exists(/databases/$(database)/documents/suspensions/$(me())); }
+    function allowed() { return signedIn() && !suspended(); }
+    function only(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    // LOGIN RULE LOG-02: email must be verified before listing, ordering, messaging or reviewing.
+    function verified() { return signedIn() && request.auth.token.email_verified == true; }
+    function canTransact() { return verified() && !suspended(); }
+    function str(v, max) { return v is string && v.size() <= max; }
 
-    // Public profile: name, suburb, bio. Anyone can read; only you can write yours.
+    // ---------- people ----------
+    // Public profile (name, suburb, bio, business name). Everyone reads; you write your own.
     match /profiles/{uid} {
       allow read: if true;
-      allow write: if signedIn() && me() == uid;
+      allow create, update: if signedIn() && me() == uid
+        && request.resource.data.keys().hasOnly(['name', 'suburb', 'postcode', 'bio', 'isBusiness', 'businessName', 'createdAt'])
+        && str(request.resource.data.name, 40) && request.resource.data.name.size() > 0
+        && str(request.resource.data.get('bio', ''), 400);
+      allow delete: if isAdmin();
     }
-
-    // Private details (phone, email): only you.
+    // Private details (phone, ABN, saved addresses): only you.
     match /private/{uid} {
-      allow read, write: if signedIn() && me() == uid;
+      allow read: if signedIn() && me() == uid;
+      allow write: if signedIn() && me() == uid
+        && request.resource.data.keys().hasOnly(['phone', 'abn', 'email', 'addresses'])
+        && request.resource.data.get('addresses', []).size() <= 10;
+    }
+    // Suspensions: written by admins only. A suspended user can't list or order.
+    match /suspensions/{uid} {
+      allow read: if signedIn() && (me() == uid || isAdmin());
+      allow write: if isAdmin();
     }
 
-    // Listings: anyone can browse. Only the seller edits or deletes.
-    // Other signed-in people may only reserve an available item for themselves,
-    // or release an item they reserved.
+    // ---------- listings ----------
+    function validListing() {
+      let d = request.resource.data;
+      return d.type in ['rent', 'buy', 'service']
+        && d.price is int && d.price > 0 && d.price <= 10000000
+        && str(d.title, 80) && d.title.size() > 0
+        && str(d.description, 2000)
+        && d.photos is list && d.photos.size() <= 4
+        && d.quantity is int && d.quantity >= 0;
+    }
     match /listings/{id} {
       allow read: if true;
-      allow create: if signedIn()
-        && request.resource.data.sellerId == me()
-        && request.resource.data.status == 'available'
-        && request.resource.data.price is int && request.resource.data.price >= 0;
-      allow update: if signedIn() && (
-        (resource.data.sellerId == me() && request.resource.data.sellerId == me())
-        || (onlyChanges(['status', 'buyerId', 'updatedAt'])
-            && resource.data.status == 'available'
-            && request.resource.data.status == 'reserved'
-            && request.resource.data.buyerId == me())
-        || (onlyChanges(['status', 'buyerId', 'updatedAt'])
-            && resource.data.buyerId == me()
-            && request.resource.data.status == 'available'
-            && request.resource.data.buyerId == null)
-      );
-      allow delete: if signedIn() && (resource.data.sellerId == me() || isAdmin());
+      allow create: if canTransact()
+        && request.resource.data.providerId == me()
+        && request.resource.data.status == 'active'
+        && validListing();
+      allow update: if
+        // the provider edits their own listing, but can't undo an admin removal
+        (allowed() && resource.data.providerId == me()
+          && request.resource.data.providerId == me()
+          && validListing()
+          && (resource.data.status != 'removed' || request.resource.data.status == 'removed'))
+        // admins moderate
+        || (isAdmin() && only(['status', 'moderation', 'updatedAt']));
+      allow delete: if signedIn() && (resource.data.providerId == me() || isAdmin());
     }
 
-    // Orders: visible to the buyer, the seller and admins.
-    function validOrder() {
-      let o = request.resource.data;
-      return o.buyerId == me()
-        && o.sellerId != me()
-        && o.status == 'pending'
-        && o.price is int && o.price >= 0
-        && o.commission == math.round(o.price * 0.10)
-        && o.total == o.price + o.deliveryFee
-        && o.sellerPayout == o.price - o.commission + o.deliveryFee;
+    // ---------- orders and bookings ----------
+    function fees(o) {
+      let sf = math.round(o.subtotal * 0.05);
+      return o.commission == math.round(o.subtotal * 0.10)
+        && ((sf >= 0 && o.serviceFee == sf) || (sf < 0 && o.serviceFee == 0))
+        && o.total == o.subtotal + o.deliveryFee + o.serviceFee
+        && o.providerPayout == o.subtotal - o.commission + o.deliveryFee
+        && o.platformRevenue == o.serviceFee + o.commission;
     }
-    match /orders/{id} {
-      allow read: if signedIn() && (resource.data.buyerId == me() || resource.data.sellerId == me() || isAdmin());
-      allow create: if signedIn() && validOrder();
-      allow update: if signedIn() && onlyChanges(['status', 'sellerPhone', 'updatedAt']) && (
-        resource.data.sellerId == me()
-        || (resource.data.buyerId == me() && resource.data.status == 'pending' && request.resource.data.status == 'cancelled')
-      );
+    function validNewOrder() {
+      let o = request.resource.data;
+      let l = get(/databases/$(database)/documents/listings/$(o.listingId)).data;
+      return o.consumerId == me()
+        && o.providerId == l.providerId && o.providerId != me()
+        && l.status == 'active' && o.type == l.type && o.price == l.price
+        && o.units is int && o.units >= 1 && o.subtotal == l.price * o.units
+        && ((o.method == 'delivery' && l.delivery == true && o.deliveryFee == l.deliveryFee)
+          || (o.method == 'collection' && l.collection == true && o.deliveryFee == 0)
+          || (o.method == 'onsite' && l.type == 'service' && o.deliveryFee == 0))
+        && o.status == 'requested'
+        && fees(o);
+    }
+    function partyOf(oid) {
+      let o = get(/databases/$(database)/documents/orders/$(oid)).data;
+      return signedIn() && (o.consumerId == me() || o.providerId == me());
+    }
+
+    match /orders/{oid} {
+      allow read: if signedIn() && (resource.data.consumerId == me() || resource.data.providerId == me() || isAdmin());
+      allow create: if canTransact() && validNewOrder();
+      allow update: if
+        // provider moves the order along; money fields can never change
+        (signedIn() && resource.data.providerId == me()
+          && only(['status', 'providerPhone', 'acceptedAt', 'handedOverAt', 'handoverNote', 'handoverPhoto',
+                   'returnedAt', 'returnNote', 'returnPhoto', 'completedAt', 'cancelReason', 'updatedAt', 'history', 'dispute'])
+          && request.resource.data.status in ['requested', 'accepted', 'handedover', 'completed', 'declined', 'refunded'])
+        // customer can cancel a pending request, report a problem, and add to the timeline
+        || (signedIn() && resource.data.consumerId == me()
+          && only(['status', 'cancelReason', 'updatedAt', 'history', 'dispute'])
+          && (request.resource.data.status == resource.data.status
+              || (resource.data.status == 'requested' && request.resource.data.status == 'cancelled')))
+        || isAdmin();
       allow delete: if isAdmin();
+
+      match /messages/{mid} {
+        allow read: if partyOf(oid) || isAdmin();
+        allow create: if verified() && partyOf(oid) && request.resource.data.from == me()
+          && request.resource.data.text is string && request.resource.data.text.size() <= 1000;
+      }
+    }
+
+    // ---------- reviews: only after a completed transaction, one per person per order ----------
+    function validReview(rid) {
+      let r = request.resource.data;
+      let o = get(/databases/$(database)/documents/orders/$(r.orderId)).data;
+      return r.reviewerId == me() && rid == r.orderId + '_' + me()
+        && o.status == 'completed'
+        && ((o.consumerId == me() && r.revieweeId == o.providerId) || (o.providerId == me() && r.revieweeId == o.consumerId))
+        && r.rating is int && r.rating >= 1 && r.rating <= 5
+        && str(r.get('text', ''), 500);
+    }
+    match /reviews/{rid} {
+      allow read: if true;
+      allow create: if verified() && validReview(rid);
+      allow delete: if isAdmin();
+    }
+
+    // ---------- analytics and admin ----------
+    match /searches/{id} {
+      allow create: if request.resource.data.q is string && request.resource.data.q.size() <= 120
+        && request.resource.data.results is int;
+      allow read, delete: if isAdmin();
+    }
+    match /audit/{id} {
+      allow create: if isAdmin() && request.resource.data.by == me();
+      allow read: if isAdmin();
     }
   }
 }
