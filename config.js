@@ -24,7 +24,7 @@ window.AAT_CONFIG = {
   defaultLocation: { lat: -33.8688, lng: 151.2093, label: "Sydney NSW" },
 
   // Emails that can open the Admin dashboard. Must match isAdmin() in firestore.rules.
-  adminEmails: ["you@example.com"],
+  adminEmails: ["marzdaniel05@hotmail.com"],
 
   // ---- Legal details shown in the Terms, Privacy Policy and other pages ----
   // Replace every [BRACKETED] value before launch, and have a lawyer review the pages.
@@ -59,7 +59,11 @@ window.AAT_CONFIG = {
   // null = DEMO MODE (data stays in each person's browser).
   // Paste your Supabase Project URL and anon (public) key here (README Part 2).
   // NEVER put the service_role / secret key here: it would bypass all security rules.
-  supabase: null,
+  supabase: {
+  url: "https://fewfbkyhxfkigflmbqyi.supabase.co/rest/v1/",
+  anonKey: "sb_publishable_E2O1qKVyuIR-iTj6wQApqg_QdBK53ah",
+  selfHost: false
+},,
 
   // OPTIONAL robot check on sign-up, login and password reset (Cloudflare Turnstile, free).
   // 1. Cloudflare dashboard › Turnstile › Add site (your GitHub Pages domain). 2. Put the SECRET key in
@@ -73,7 +77,7 @@ window.AAT_CONFIG = {
   // },
 
   // Your live web address. Used by the phone apps so email links (confirm, reset) open the website.
-  siteUrl: "https://YOUR-USERNAME.github.io/aat/",
+  siteUrl: "https://mosphie.github.io/AAAP/",
 
   // ---- LIVE MODE: FIREBASE (alternative; leave null if you use Supabase) ----
   firebase: null
