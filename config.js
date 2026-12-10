@@ -26,19 +26,55 @@ window.AAT_CONFIG = {
   // Emails that can open the Admin dashboard. Must match isAdmin() in firestore.rules.
   adminEmails: ["you@example.com"],
 
+  // ---- Legal details shown in the Terms, Privacy Policy and other pages ----
+  // Replace every [BRACKETED] value before launch, and have a lawyer review the pages.
+  legal: {
+    companyName: "[AAT Pty Ltd]",
+    abn: "[ABN]",
+    address: "[Registered business address]",
+    privacyEmail: "[privacy@your-domain.com.au]",
+    supportEmail: "[support@your-domain.com.au]",
+    copyrightEmail: "[copyright@your-domain.com.au]",
+    governingLaw: "New South Wales, Australia",
+    minAge: 18,
+    // Change this date whenever you change the Terms or Privacy Policy. Everyone is then asked
+    // to accept the new version at their next login. Must match current_terms_version() in supabase.sql.
+    termsVersion: "2026-12-10",
+  },
+
+  // ---- Privacy switches ----
+  privacy: {
+    // NEVER turn on session replay, keystroke logging or screen recording tools (for example
+    // Hotjar, FullStory, LogRocket, Microsoft Clarity). Recording what people type or do can be
+    // treated as wiretapping or unlawful interception in several countries, and has led to lawsuits.
+    sessionReplay: false,
+    // The map loads tiles from OpenStreetMap, which sees the viewer's IP address, so it asks first.
+    askBeforeMap: true,
+  },
+
   // Popular searches shown on the home screen.
   popularSearches: ["marshmallows", "ice", "drill", "ladder", "lawn mowing", "projector", "pressure washer", "tent"],
 
-  // ---- LIVE MODE ----
+  // ---- LIVE MODE: SUPABASE (recommended) ----
   // null = DEMO MODE (data stays in each person's browser).
-  // Paste your Firebase web config here to share one marketplace with everyone (README Part 2).
+  // Paste your Supabase Project URL and anon (public) key here (README Part 2).
+  // NEVER put the service_role / secret key here: it would bypass all security rules.
+  supabase: null,
+
+  // OPTIONAL robot check on sign-up, login and password reset (Cloudflare Turnstile, free).
+  // 1. Cloudflare dashboard › Turnstile › Add site (your GitHub Pages domain). 2. Put the SECRET key in
+  // Supabase › Authentication › Attack Protection › CAPTCHA (provider Turnstile). 3. Put the SITE key here:
+  //   captcha: { provider: "turnstile", siteKey: "0x4AAAAAAA..." },
+  captcha: null,
+  // supabase: {
+  //   url: "https://abcdefghijklm.supabase.co",
+  //   anonKey: "eyJhbGciOi...",  // or the newer "sb_publishable_..." key
+  //   selfHost: false            // true after you put supabase.js in js/vendor/ (README Part 2, step 11)
+  // },
+
+  // Your live web address. Used by the phone apps so email links (confirm, reset) open the website.
+  siteUrl: "https://YOUR-USERNAME.github.io/aat/",
+
+  // ---- LIVE MODE: FIREBASE (alternative; leave null if you use Supabase) ----
   firebase: null
-  // firebase: {
-  //   apiKey: "....",
-  //   authDomain: "your-project.firebaseapp.com",
-  //   projectId: "your-project",
-  //   storageBucket: "your-project.appspot.com",
-  //   messagingSenderId: "....",
-  //   appId: "...."
-  // }
 };

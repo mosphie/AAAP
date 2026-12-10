@@ -1,0 +1,14 @@
+{
+  "name": "aat-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AAT phone apps (iOS and Android) built with Capacitor from the AAT web app.",
+  "type": "module",
+  "scripts": {
+    "copy-web": "node scripts/copy-web.mjs",
+    "sync": "node scripts/copy-web.mjs && npx cap sync",
+    "icons": "npx @capacitor/assets generate --iconBackgroundColor '#14141a' --splashBackgroundColor '#ffffff' --splashBackgroundColorDark '#111216'",
+    "open:ios": "npx cap open ios",
+    "open:android": "npx cap open android"
+  }
+}

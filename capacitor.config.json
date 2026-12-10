@@ -1,0 +1,8 @@
+{
+  "appId": "com.yourcompany.aat",
+  "appName": "AAT",
+  "webDir": "www",
+  "server": { "androidScheme": "https" },
+  "ios": { "contentInset": "automatic", "limitsNavigationsToAppBoundDomains": false },
+  "android": { "allowMixedContent": false, "webContentsDebuggingEnabled": false }
+}

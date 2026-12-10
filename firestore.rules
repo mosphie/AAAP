@@ -37,7 +37,7 @@ service cloud.firestore {
     match /private/{uid} {
       allow read: if signedIn() && me() == uid;
       allow write: if signedIn() && me() == uid
-        && request.resource.data.keys().hasOnly(['phone', 'abn', 'email', 'addresses'])
+        && request.resource.data.keys().hasOnly(['phone', 'abn', 'email', 'addresses', 'ageVerified', 'ageMethod', 'ageVerifiedAt', 'marketing', 'analytics', 'onboardedAt', 'blocked'])
         && request.resource.data.get('addresses', []).size() <= 10;
     }
     // Suspensions: written by admins only. A suspended user can't list or order.
@@ -60,7 +60,7 @@ service cloud.firestore {
       allow read: if true;
       allow create: if canTransact()
         && request.resource.data.providerId == me()
-        && request.resource.data.status == 'active'
+        && request.resource.data.status in ['active', 'review']
         && validListing();
       allow update: if
         // the provider edits their own listing, but can't undo an admin removal
@@ -138,6 +138,18 @@ service cloud.firestore {
       allow read: if true;
       allow create: if verified() && validReview(rid);
       allow delete: if isAdmin();
+    }
+
+    // ---------- consents (append-only evidence) and reports ----------
+    // Note: the age gate, terms re-acceptance, stolen-photo checks and account deletion are enforced
+    // on the server only in the Supabase setup (supabase.sql). Firebase gets these basic rules.
+    match /consents/{id} {
+      allow create: if signedIn() && request.resource.data.userId == me();
+      allow read: if signedIn() && (resource.data.userId == me() || isAdmin());
+    }
+    match /reports/{id} {
+      allow create: if verified() && request.resource.data.reporterId == me() && request.resource.data.status == 'open';
+      allow read, update: if isAdmin();
     }
 
     // ---------- analytics and admin ----------
