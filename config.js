@@ -12,19 +12,29 @@ window.AAT_CONFIG = {
   locale: "en-AU",
 
   // ---- Fees (shown to everyone before checkout) ----
-  // Provider commission: taken from the provider's payout.
+  // AAT earns ONLY a commission from sellers (providers), taken from what they sell.
+  // Buyers pay no AAT fee: they pay the listed price (plus any delivery fee the seller sets).
   commissionRate: 0.10,
-  // Consumer service fee: added to what the consumer pays.
-  serviceFeeRate: 0.05,
-  // Minimum consumer service fee in cents (0 = no minimum). Helps tiny orders cover costs.
+  // Buyer service fee: switched off (0). Leave at 0 unless you decide to charge buyers later.
+  serviceFeeRate: 0,
   minServiceFeeCents: 0,
-  //  If you change any of these three numbers, change them in firestore.rules too.
+  //  If you change any of these numbers, change cr / sr / min_fee in orders_validate() in supabase.sql too.
+
+  // ---- Ratings: seller hold and ban rules (must match rating_rules() in supabase.sql) ----
+  ratings: {
+    minReviews: 3,        // a seller needs at least this many buyer reviews before the rule applies
+    holdBelow: 2.5,       // average seller rating below this puts the account on hold
+    holdDays: 30,         // length of a hold
+    banAfterHolds: 3,     // this many holds within banWindowDays = permanent ban
+    banWindowDays: 365,
+    hideItemBelow: 2,     // an item rated below this (min. 3 reviews) is hidden for AAT review
+  },
 
   // Default map / search centre before someone shares their location (Sydney CBD).
   defaultLocation: { lat: -33.8688, lng: 151.2093, label: "Sydney NSW" },
 
   // Emails that can open the Admin dashboard. Must match isAdmin() in firestore.rules.
-  adminEmails: ["marzdaniel05@hotmail.com"],
+  adminEmails: ["you@example.com"],
 
   // ---- Legal details shown in the Terms, Privacy Policy and other pages ----
   // Replace every [BRACKETED] value before launch, and have a lawyer review the pages.
@@ -59,11 +69,7 @@ window.AAT_CONFIG = {
   // null = DEMO MODE (data stays in each person's browser).
   // Paste your Supabase Project URL and anon (public) key here (README Part 2).
   // NEVER put the service_role / secret key here: it would bypass all security rules.
-  supabase: {
-  url: "https://fewfbkyhxfkigflmbqyi.supabase.co/rest/v1/",
-  anonKey: "sb_publishable_E2O1qKVyuIR-iTj6wQApqg_QdBK53ah",
-  selfHost: false
-},,
+  supabase: null,
 
   // OPTIONAL robot check on sign-up, login and password reset (Cloudflare Turnstile, free).
   // 1. Cloudflare dashboard › Turnstile › Add site (your GitHub Pages domain). 2. Put the SECRET key in
@@ -77,7 +83,7 @@ window.AAT_CONFIG = {
   // },
 
   // Your live web address. Used by the phone apps so email links (confirm, reset) open the website.
-  siteUrl: "https://mosphie.github.io/AAAP/",
+  siteUrl: "https://YOUR-USERNAME.github.io/aat/",
 
   // ---- LIVE MODE: FIREBASE (alternative; leave null if you use Supabase) ----
   firebase: null

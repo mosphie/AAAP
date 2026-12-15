@@ -5,6 +5,7 @@
 // DEMO mode keeps everything in this browser. LIVE mode uses Supabase (recommended) or Firebase.
 
 import { passwordProblem } from "./security.js";
+import { reportSlowCall } from "./monitor.js";
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 const parentOf = (path) => path.split("/").slice(0, -1).join("/");
 const match = (row, where) => (where || []).every(([f, op, v]) => (op === "==" ? row[f] === v : op === "in" ? v.includes(row[f]) : true));
@@ -52,6 +53,16 @@ export function createLocalStore() {
     },
     async logout() { localStorage.removeItem(SESSION); authSubs.forEach((f) => f()); },
     async logoutEverywhere() { return api.logout(); },
+    // Monitoring in demo mode: kept in this browser only.
+    logMetric(kind, value, label) { (window.__aatMetrics = window.__aatMetrics || []).push({ kind, value, label, at: Date.now() }); },
+    async securityReport() {
+      const m = window.__aatMetrics || [], loads = m.filter((x) => x.kind === "load");
+      return { demo: true, generated_at: new Date().toISOString(), status: "warning",
+        checks: [{ id: "demo", label: "Connected to Supabase", status: "warning", detail: "Demo mode: data is only in this browser. Connect Supabase (README Part 2) for real security monitoring." }],
+        signals: [], events: [],
+        performance: { loads_24h: loads.length, avg_load_ms: loads.length ? Math.round(loads.reduce((t, x) => t + x.value, 0) / loads.length) : null, p95_load_ms: null,
+          slow_calls_24h: m.filter((x) => x.kind === "slow_call").length, top_errors: m.filter((x) => x.kind === "error").slice(-8).map((x) => ({ label: x.label, count: 1 })), top_slow: [], slow_queries: [], tables: [], db_size_mb: null } };
+    },
     async changePassword(pw) {
       const u = me(); if (!u) throw new Error("Log in first.");
       const bad = passwordProblem(pw, u.email); if (bad) throw new Error(bad);
@@ -79,6 +90,34 @@ export function createLocalStore() {
       const t = { get: api.get, set: (p, d) => api.set(p, d), update: (p, d) => api.update(p, d) };
       return fn(t);
     },
+    // ---- Contact sharing (demo): same rule: only when both people pass the checks ----
+    async threadContacts(thread) {
+      const u = me(), all = docs(), [k, id] = [thread.slice(0, 3), thread.slice(4)];
+      const d = all[(k === "enq" ? "enquiries/" : "orders/") + id]; if (!d) throw new Error("Not found.");
+      const ids = k === "enq" ? [d.buyerId, d.sellerId] : [d.consumerId, d.providerId];
+      if (!ids.includes(u?.uid)) throw new Error("Not allowed.");
+      const other = ids.find((x) => x !== u.uid);
+      const checks = (uid) => {
+        const pv = all["private/" + uid] || {}, cs = Object.values(all).filter((c) => c.userId === uid && c.doc);
+        const ok = (doc) => { const c = cs.filter((x) => x.doc === doc).sort((a, b) => b.at - a.at)[0]; return !!c && c.accepted; };
+        const sus = all["suspensions/" + uid];
+        return { email: true, mobile: String(pv.phone || "").replace(/\D/g, "").length >= 8, age: !!pv.ageVerified, terms: ok("terms") && ok("privacy") && ok("community"), active: !(sus && (!sus.until || sus.until > Date.now())) };
+      };
+      const legit = (c) => Object.values(c).every(Boolean);
+      const mine = checks(u.uid), theirs = checks(other), both = legit(mine) && legit(theirs);
+      const myS = all["shares/" + thread + "|" + u.uid], thS = all["shares/" + thread + "|" + other];
+      return { myChecks: mine, theirChecks: theirs, bothLegit: both, iShared: myS ? myS.fields : [], theyShared: both && thS ? thS.snap : null, theyOffered: thS ? thS.fields : [] };
+    },
+    async shareContact(thread, fields) {
+      const c = await api.threadContacts(thread), u = me();
+      if (!Object.values(c.myChecks).every(Boolean)) throw new Error("Finish your checks first: confirm your email, add your mobile, and accept the current terms.");
+      if (!Object.values(c.theirChecks).every(Boolean)) throw new Error("The other person hasn't passed AAT's checks yet, so details can't be swapped.");
+      const pv = docs()["private/" + u.uid] || {}, snap = {};
+      for (const f of fields) snap[f] = f === "phone" ? pv.phone : f === "email" ? u.email : (pv.addresses || [])[0] || "";
+      await api.set("shares/" + thread + "|" + u.uid, { fields, snap, at: Date.now() }); return snap;
+    },
+    async unshareContact(thread) { const u = me(); await api.del("shares/" + thread + "|" + u.uid); },
+
     // Demo version of the server's delete_my_account: removes the account and personal data,
     // keeps completed orders (with names removed) as a business would for tax records.
     async deleteAccount(uid) {
@@ -167,11 +206,12 @@ export async function createFirebaseStore(config) {
 // Each collection is a table with columns (id text, data jsonb). Messages also carry order_id.
 // Security lives in supabase.sql: Row Level Security policies, validation triggers and two
 // server functions (accept_order, release_order) that change stock and bookings atomically.
-const TABLE = { profiles: "profiles", private: "private_details", suspensions: "suspensions", listings: "listings",
-  orders: "orders", reviews: "reviews", searches: "searches", audit: "audit", consents: "consents", reports: "reports" };
+const TABLE = { profiles: "profiles", suspensions: "suspensions", listings: "listings", enquiries: "enquiries",
+  orders: "orders", reviews: "reviews", searches: "searches", reports: "reports" };
 function where_(path) {
   const s = path.split("/");
-  if (s[0] === "orders" && s[2] === "messages") return { table: "messages", order: s[1], id: s[3] };
+  if (s[0] === "orders" && s[2] === "messages") return { table: "messages", parentCol: "order_id", parent: s[1], id: s[3] };
+  if (s[0] === "enquiries" && s[2] === "messages") return { table: "enquiry_messages", parentCol: "enquiry_id", parent: s[1], id: s[3] };
   if (!TABLE[s[0]]) throw new Error("Unknown collection: " + s[0]);
   return { table: TABLE[s[0]], id: s[1] };
 }
@@ -214,20 +254,42 @@ export async function createSupabaseStore(config) {
   const asUser = (u) => (u ? { uid: u.id, email: (u.email || "").toLowerCase(), verified: !!u.email_confirmed_at, meta: u.user_metadata || {} } : null);
   const rowsOf = (data) => (data || []).map((r) => ({ id: r.id, ...(r.data || {}) }));
 
+  // Private details live in the database's locked "vault" section, reached only through 3 server functions.
+  const myId = async () => (await sb.auth.getSession()).data?.session?.user?.id || null;
+  async function getPrivate(id) {
+    const me = await myId();
+    const data = ok(id === me ? await sb.rpc("my_private") : await sb.rpc("admin_private", { p_uid: id, p_reason: "" }));
+    return data ? { id, ...data } : null;
+  }
+  async function savePrivate(id, value, merge) {
+    if (id !== (await myId())) throw new Error("You can only change your own private details.");
+    const { id: _drop, ...clean } = value || {};
+    ok(await sb.rpc("save_my_private", { p_patch: clean, p_merge: !!merge }));
+  }
+  const isPrivate = (path) => path.startsWith("private/");
+  // Consent records and the audit log live in the "vault_records" section: read and added only through
+  // server functions. These lists refresh after each addition, and every 30 seconds while open.
+  const VAULT_LISTS = { consents: { read: "my_consents", add: "add_consent" }, audit: { read: "admin_audit", add: "add_audit" } };
+  const vaultSubs = new Set();
+  const refreshVault = (coll) => vaultSubs.forEach((v) => v.coll === coll && v.load());
+
   async function get(path) {
+    if (isPrivate(path)) return getPrivate(path.slice(8));
     const w = where_(path);
     const { data, error } = await sb.from(w.table).select("id,data").eq("id", w.id).maybeSingle();
     if (error) throw nice(error);
     return data ? { id: data.id, ...(data.data || {}) } : null;
   }
   async function set(path, value, merge) {
+    if (isPrivate(path)) return savePrivate(path.slice(8), value, merge);
     const w = where_(path), old = await get(path);
     const { id: _drop, ...prev } = old || {};
     const next = merge && old ? { ...prev, ...value } : value;
     if (old) ok(await sb.from(w.table).update({ data: next }).eq("id", w.id));
-    else ok(await sb.from(w.table).insert(w.order ? { id: w.id, order_id: w.order, data: next } : { id: w.id, data: next }));
+    else ok(await sb.from(w.table).insert(w.parentCol ? { id: w.id, [w.parentCol]: w.parent, data: next } : { id: w.id, data: next }));
   }
   async function update(path, value) {
+    if (isPrivate(path)) return savePrivate(path.slice(8), value, true);
     const old = await get(path);
     if (!old) throw new Error("That record no longer exists.");
     const { id: _drop, ...prev } = old;
@@ -290,24 +352,41 @@ export async function createSupabaseStore(config) {
     async refreshUser() { const d = ok(await sb.auth.getUser()); return asUser(d.user); },
 
     get, set, update,
-    async add(coll, value) { const id = uuid(); await set(coll + "/" + id, value); return id; },
+    async add(coll, value) {
+      if (VAULT_LISTS[coll]) { const id = ok(await sb.rpc(VAULT_LISTS[coll].add, { p: value })); refreshVault(coll); return id; }
+      const id = uuid(); await set(coll + "/" + id, value); return id;
+    },
     async del(path) { const w = where_(path); ok(await sb.from(w.table).delete().eq("id", w.id)); },
     newId: (coll) => coll + "/" + uuid(),
     listen(coll, filters, cb, err) {
-      const s = coll.split("/"), table = s.length === 3 ? "messages" : TABLE[s[0]], order = s.length === 3 ? s[1] : null;
+      if (VAULT_LISTS[coll]) {
+        let alive = true;
+        const sub = { coll, load: async () => {
+          const { data, error } = await sb.rpc(VAULT_LISTS[coll].read);
+          if (!alive) return;
+          if (error) { err && err(nice(error)); return; }
+          cb(data || []);
+        } };
+        vaultSubs.add(sub); sub.load(); const t = setInterval(sub.load, 30000);
+        return () => { alive = false; clearInterval(t); vaultSubs.delete(sub); };
+      }
+      const s = coll.split("/"), nested = s.length === 3 ? where_(coll + "/x") : null;
+      const table = nested ? nested.table : TABLE[s[0]], parentCol = nested && nested.parentCol, order = nested ? nested.parent : null;
       let timer = null, alive = true;
       const load = async () => {
+        const t0 = performance.now();
         let q = sb.from(table).select("id,data");
-        if (order) q = q.eq("order_id", order);
+        if (order) q = q.eq(parentCol, order);
         for (const [f, op, v] of filters || []) if (op === "==") q = q.eq(`data->>${f}`, String(v));
         const { data, error } = await q.limit(1000);
+        reportSlowCall("read " + table, performance.now() - t0);
         if (!alive) return;
         if (error) { err && err(nice(error)); return; }
         cb(rowsOf(data));
       };
       const soon = () => { clearTimeout(timer); timer = setTimeout(load, 150); };
       const channel = sb.channel(`aat-${table}-${++ch}`)
-        .on("postgres_changes", { event: "*", schema: "public", table, ...(order ? { filter: `order_id=eq.${order}` } : {}) }, soon)
+        .on("postgres_changes", { event: "*", schema: "public", table, ...(order ? { filter: `${parentCol}=eq.${order}` } : {}) }, soon)
         .subscribe();
       load();
       return () => { alive = false; clearTimeout(timer); sb.removeChannel(channel); };
@@ -320,6 +399,15 @@ export async function createSupabaseStore(config) {
     async releaseOrder(orderId, patch) { ok(await sb.rpc("release_order", { p_order: orderId, p_patch: patch })); },
     // GDPR / APP right to erasure: runs on the server (see delete_my_account in supabase.sql).
     async deleteAccount() { ok(await sb.rpc("delete_my_account")); await sb.auth.signOut(); },
+    // Monitoring: anonymous performance reports, and the owner's security & health report (admins only).
+    logMetric(kind, value, label) { sb.rpc("log_client_metric", { p: { kind, value, label } }).then(() => {}, () => {}); },
+    async securityReport() { return ok(await sb.rpc("security_report")); },
+    async runSecurityScan() { return ok(await sb.rpc("run_security_scan")); },
+    async lockdownLevel() { const { data, error } = await sb.rpc("lockdown_level"); return error ? "off" : data; },
+    // Contact sharing: only between two checked members, only the fields each chooses.
+    async threadContacts(thread) { return ok(await sb.rpc("thread_contacts", { p_thread: thread })); },
+    async shareContact(thread, fields) { return ok(await sb.rpc("share_contact", { p_thread: thread, p_fields: fields })); },
+    async unshareContact(thread) { ok(await sb.rpc("unshare_contact", { p_thread: thread })); },
     // Sign-up details wait in the account's metadata until the first login; clear them once saved.
     async clearSignupData() { try { await sb.auth.updateUser({ data: { aatProfile: null } }); } catch {} },
   };

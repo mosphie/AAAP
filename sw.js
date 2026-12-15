@@ -1,9 +1,9 @@
 // AAT service worker: makes the app installable and quick to open.
 // It caches only AAT's own files. It never caches or reads database, sign-in or map traffic,
 // and never stores personal data.
-const VERSION = "aat-2026-12-10b";
+const VERSION = "aat-2026-12-15b";
 const SHELL = ["./", "index.html", "config.js", "frame-guard.js", "manifest.webmanifest",
-  "js/app.js", "js/core.js", "js/store.js", "js/browse.js", "js/list.js", "js/activity.js", "js/profile.js", "js/admin.js", "js/legal.js", "js/security.js",
+  "js/app.js", "js/core.js", "js/store.js", "js/browse.js", "js/list.js", "js/activity.js", "js/profile.js", "js/admin.js", "js/legal.js", "js/security.js", "js/monitor.js", "js/charts.js", "js/chat.js", "js/trust.js", "js/dashboard.js",
   "fonts/Inter-Regular.woff", "fonts/Inter-Medium.woff", "fonts/Inter-SemiBold.woff", "fonts/Inter-Bold.woff",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/favicon-32.png"];
 

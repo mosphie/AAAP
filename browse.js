@@ -1,7 +1,10 @@
+import { openEnquiryForListing } from "./chat.js";
+import { badgesHtml } from "./trust.js";
+import { holdText } from "./profile.js";
 import {
   cfg, S, $, $$, esc, img, money, dtStr, dateStr, initial, go, toast, busy, openModal, closeModal,
   TYPES, CATS, catName, CONDITIONS, priceLabel, quote, rentalUnits, km, distLabel, saveLoc, locate, geocode,
-  ratingFor, stars, isAvailNow, isAvailToday, availLabel, inStock, parseQuery, scoreListing, localInput, pct, ensureVerified,
+  ratingFor, itemRatingFor, stars, isAvailNow, isAvailToday, availLabel, inStock, parseQuery, scoreListing, localInput, pct, ensureVerified,
 } from "./core.js";
 
 const PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z" fill="currentColor"/><circle cx="12" cy="10" r="2.6" fill="#fff"/></svg>';
@@ -10,12 +13,13 @@ const CAT_COLORS = ["#e04600", "#1f56ff", "#7b2ff7", "#0b7a43", "#b4005a", "#141
 let map = null, mapLayer = null;
 
 const blocked = () => new Set((S.priv && S.priv.blocked) || []);
-const active = () => { const b = blocked(); return S.listings.filter((l) => l.status === "active" && inStock(l) && !b.has(l.providerId)); };
+// Live mode: the database already hides listings of sellers on hold. Demo mode: S.held (see app.js).
+const active = () => { const b = blocked(), h = S.held || new Set(); return S.listings.filter((l) => l.status === "active" && inStock(l) && !b.has(l.providerId) && !h.has(l.providerId)); };
 const here = () => S.loc || cfg.defaultLocation;
 
 /* ---------- shared pieces ---------- */
 export function card(l) {
-  const ph = img(l.photos?.[0]), d = km(S.loc, l), r = ratingFor(l.providerId);
+  const ph = img(l.photos?.[0]), d = km(S.loc, l), ir = itemRatingFor(l.id), r = ir.count ? ir : ratingFor(l.providerId);
   return `<button class="card" data-id="${esc(l.id)}">
     <div class="thumb">${ph ? `<img src="${esc(ph)}" alt="" loading="lazy">` : `<span class="ph">${initial(l.title)}</span>`}
       <span class="ttag ${esc(l.type)}">${TYPES[l.type]?.short || ""}</span>
@@ -52,7 +56,7 @@ export function openLocation(after) {
 export function renderHome() {
   $("#view").innerHTML = `<section class="hero">
       <span class="kick">ANYTHING. ANYWHERE. ANYTIME.</span>
-      <h1>${esc(cfg.tagline || "Whatever you need, find it nearby.")}</h1>
+      <h1>${esc(cfg.tagline || "Whatever you need, find it nearby.").replace(/(nearby\.?)$/i, '<span class="grad">$1</span>')}</h1>
       <p>Hire it, buy it or book someone to do it, from people near you. Collect it or get it delivered.</p>
       <form class="searchbar" id="homeSearch" role="search"><input id="hq" type="search" placeholder="Try “marshmallows near me” or “drill for tomorrow”" aria-label="Search AAT"><button class="btn primary">Search</button></form>
       ${locBar()}
@@ -248,10 +252,12 @@ export async function openItem(id) {
   if (!l) { if (S.listings.length) toast("That listing is no longer available."); return; }
   const mine = S.user && l.providerId === S.user.uid;
   const photos = (l.photos || []).map(img).filter(Boolean);
-  const d = km(S.loc, l), r = ratingFor(l.providerId);
+  const d = km(S.loc, l), r = ratingFor(l.providerId), ir = itemRatingFor(l.id);
   let prov = null; try { prov = await S.be.get("profiles/" + l.providerId); } catch {}
-  const revs = S.reviews.filter((x) => x.revieweeId === l.providerId).sort((a, b) => b.createdAt - a.createdAt).slice(0, 3);
+  const revs = S.reviews.filter((x) => x.revieweeId === l.providerId && x.role !== "provider").sort((a, b) => b.createdAt - a.createdAt).slice(0, 3);
   const facts = [];
+  if (l.original) facts.push(["Genuine?", `The seller says this is an original, genuine item${l.originalNote ? `: ${esc(l.originalNote)}` : "."}<br><span class="muted small">Not checked by AAT. Ask to see the receipt or serial number before you pay, and report fakes.</span>`]);
+  facts.push([l.type === "service" ? "Service rating" : "Item rating", ir.count ? stars(ir.avg, ir.count) : `<span class="muted">No ratings yet</span>`]);
   if (l.condition && l.type !== "service") facts.push(["Condition", esc(l.condition)]);
   if (l.type === "buy") { facts.push(["In stock", `${esc(l.quantity)}${l.unit ? " × " + esc(l.unit) : ""}`]); }
   if (l.consumable) {
@@ -275,8 +281,10 @@ export async function openItem(id) {
       <div class="meta"><span>${isAvailNow(l) ? `<span class="now" style="position:static;display:inline-flex">Now</span> ` : ""}${esc(availLabel(l))}</span><span>${esc(l.suburb)} ${esc(l.postcode || "")}</span>${d != null ? `<span>${distLabel(d)} away</span>` : ""}</div>
       ${l.description ? `<p style="margin:0;white-space:pre-wrap">${esc(l.description)}</p>` : ""}
       <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
-      <div class="who"><span class="avatar">${initial(prov?.name || l.providerName)}</span><div><b>${esc(prov?.name || l.providerName || "Provider")}</b><div class="small">${stars(r.avg, r.count)} <span class="muted">· ${esc(prov?.suburb || "")}${prov?.createdAt ? " · since " + dateStr(prov.createdAt) : ""}</span></div></div></div>
-      ${revs.length ? `<div class="small">${revs.map((x) => `<p style="margin:4px 0"><span class="stars">${"★".repeat(x.rating)}</span> ${esc(x.text || "")}</p>`).join("")}</div>` : ""}
+      <div class="who"><span class="avatar">${initial(prov?.name || l.providerName)}</span><div><b>${esc(prov?.name || l.providerName || "Provider")}</b><div class="small"><span class="muted">Seller</span> ${stars(r.avg, r.count)} <span class="muted">· ${esc(prov?.suburb || "")}</span></div>${badgesHtml(prov, { sales: S.reviews.filter((x) => x.revieweeId === l.providerId && x.role === "consumer").length })}</div></div>
+      <p class="small muted" style="margin:0">AAT is the meeting place only: the deal, returns and refunds are between you and the ${l.type === "service" ? "provider" : "seller"}. Check their badges and reviews, pay through AAT, and keep messages in AAT.</p>
+      ${revs.length ? `<div class="small">${revs.map((x) => `<p style="margin:4px 0"><span class="badge ok" style="font-size:11px;padding:1px 7px">✓ Verified purchase</span> <span class="stars" aria-label="Seller ${x.rating} of 5">${"★".repeat(x.rating)}${"☆".repeat(5 - x.rating)}</span>${x.itemRating ? ` <span class="muted small">item ${x.itemRating}/5</span>` : ""} ${esc(x.text || "")}</p>`).join("")}</div>` : ""}
+      <div id="askRow"></div>
       <div id="act"></div>
       ${!mine ? `<div class="pills"><button class="btn ghost small" id="report" type="button">Report this listing</button>${S.user ? `<button class="btn ghost small" id="block" type="button">Block this person</button>` : ""}</div>` : ""}
     </div></div>`);
@@ -296,9 +304,11 @@ export async function openItem(id) {
     return;
   }
   if (!S.user) { act.innerHTML = `<div class="pills"><a class="btn primary" href="#login">Log in to ${l.type === "buy" ? "buy" : "book"}</a><a class="btn" href="#join">Join free</a></div>`; S.after = "item-" + l.id; act.onclick = () => closeModal(); return; }
-  if (S.suspended) { act.innerHTML = `<p class="err">Your account is suspended. Contact support.</p>`; return; }
+  if (S.suspended) { act.innerHTML = `<p class="err">${esc(holdText())}</p>`; return; }
   if (!inStock(l)) { act.innerHTML = `<p class="st cancelled">Sold out</p>`; return; }
   if (blocked().has(l.providerId)) { act.innerHTML = `<p class="muted">You've blocked this person. Unblock them in Profile › Settings to order.</p>`; return; }
+  const ask = $("#askRow");
+  if (ask) { ask.innerHTML = `<button class="btn" id="askBtn" type="button">💬 Ask the ${l.type === "service" ? "provider" : "seller"} before ordering</button>`; $("#askBtn").onclick = () => openEnquiryForListing(l); }
   checkoutForm(l, act, d);
 }
 
@@ -341,7 +351,7 @@ function checkoutForm(l, act, dist) {
     const u = units(), q = quote(l, u, m);
     $("#sum").innerHTML = u ? `<div><span>${u} × ${esc(unitWord())} @ ${money(l.price)}</span><span>${money(q.subtotal)}</span></div>
       ${q.deliveryFee ? `<div><span>Delivery</span><span>${money(q.deliveryFee)}</span></div>` : ""}
-      <div><span>AAT service fee (${pct(cfg.serviceFeeRate ?? 0.05)})</span><span>${money(q.serviceFee)}</span></div>
+      ${q.serviceFee ? `<div><span>AAT service fee (${pct(cfg.serviceFeeRate)})</span><span>${money(q.serviceFee)}</span></div>` : `<div class="small muted"><span>No AAT fee for buyers</span><span>$0.00</span></div>`}
       <div class="total"><span>You pay</span><span>${money(q.total)}</span></div>
       ${l.type === "rent" && l.deposit ? `<div class="small muted"><span>Plus refundable deposit held at handover</span><span>${money(l.deposit)}</span></div>` : ""}`
       : `<div><span class="err">Choose a return time after the start time.</span></div>`;
@@ -395,7 +405,7 @@ function checkoutForm(l, act, dist) {
 }
 
 /* ---------- report a listing (stolen photos, scams, prohibited items) ---------- */
-const REPORT_REASONS = ["Stolen or copied photos", "Scam or fake listing", "Prohibited item", "Unsafe or expired food", "Offensive content", "Wrong category or misleading", "Other"];
+const REPORT_REASONS = ["Stolen or copied photos", "Scam or fake listing", "Fake, counterfeit or replica item", "Prohibited item", "Unsafe or expired food", "Offensive content", "Wrong category or misleading", "Other"];
 function reportForm(l) {
   const act = $("#act");
   if (!S.user) { act.innerHTML = `<p class="small">Please <a href="#login">log in</a> to report a listing. Copyright owners without an account can email ${esc((cfg.legal || {}).copyrightEmail || "AAT")}.</p>`; S.after = "item-" + l.id; return; }

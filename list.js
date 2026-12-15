@@ -1,9 +1,10 @@
+import { holdText } from "./profile.js";
 import { cfg, S, $, $$, esc, img, money, cents, go, toast, busy, compress, photoHash, hamming, PHOTO_MATCH, TYPES, CATS, CONDITIONS, AVAIL, geocode, locate, fuzz, pct, ensureVerified } from "./core.js";
 
 let draft = [], gps = null;
 
 export function renderList() {
-  if (S.suspended) { $("#view").innerHTML = `<section class="page"><h1>Account suspended</h1><p class="muted">You can't create listings right now. Contact support.</p></section>`; return; }
+  if (S.suspended) { $("#view").innerHTML = `<section class="page"><h1>${({ hold: "Account on hold", security: "Account locked for a security check", ban: "Account banned" })[S.suspension && S.suspension.auto] || "Account suspended"}</h1><p class="muted">${esc(holdText())}</p></section>`; return; }
   const l = S.editingId ? S.listings.find((x) => x.id === S.editingId && x.providerId === S.user.uid) : null;
   if (!l) S.editingId = null;
   draft = [...(l?.photos || [])]; gps = null;
@@ -17,6 +18,12 @@ export function renderList() {
       <fieldset><legend>2 · Photos</legend><div class="photos" id="ph"></div><input type="file" id="file" accept="image/*" multiple>
         <span class="hint">Up to 4. Hidden data such as GPS location is removed, and each photo is marked "AAT · ${esc(S.profile?.name || "")}".</span>
         <label class="opt" id="rightsF"><input type="checkbox" id="rights" ${l?.photoRights ? "checked" : ""}><span><b>These are my own photos, or I have permission to use them</b><br><span class="muted small">Photos copied from other websites or other AAT listings are held for review. <a href="#copyright" target="_blank" rel="noopener">Copyright rules</a></span></span></label></fieldset>
+      <fieldset id="origF"><legend>Original or genuine? (optional)</legend>
+        <label class="opt"><input type="checkbox" id="orig" ${l?.original ? "checked" : ""}><span><b>This is an original, genuine item</b><br><span class="muted small">Not a copy, replica or fake. Selling fakes is illegal and gets accounts banned.</span></span></label>
+        <div id="origMore" class="${l?.original ? "" : "hide"}">
+          <div class="field"><label for="origNote">How can a buyer check? (shown on the listing)</label><input id="origNote" maxlength="200" value="${esc(l?.originalNote || "")}" placeholder="e.g. Receipt from JB Hi-Fi, March 2025. Serial number shown in photo 3."></div>
+          <span class="hint">Tip: add a photo of the receipt or serial number to your listing photos, with your name and address covered. Buyers check it themselves: AAT doesn't.</span></div>
+      </fieldset>
       <fieldset><legend>3 · Details</legend>
         <div class="field"><label for="title">Name</label><input id="title" maxlength="80" value="${esc(v.title)}" placeholder="e.g. Bosch cordless drill"></div>
         <div class="field"><label for="desc">Description</label><textarea id="desc" maxlength="2000" placeholder="What it is, what's included, anything to know">${esc(v.description)}</textarea></div>
@@ -79,7 +86,7 @@ export function renderList() {
     const curU = $("#rateUnit").value || v.rateUnit;
     $("#rateUnit").innerHTML = units.map((u) => `<option value="${u}" ${curU === u ? "selected" : ""}>${u === "job" ? "job (fixed price)" : u}</option>`).join("");
     show("#unitF", t !== "buy"); show("#qtyF", t === "buy"); show("#packF", t === "buy"); show("#depF", t === "rent");
-    show("#condF", t !== "service"); show("#fulF", t !== "service"); show("#svcF", t === "service");
+    show("#condF", t !== "service"); show("#fulF", t !== "service"); show("#svcF", t === "service"); show("#origF", t !== "service");
     const cat = CATS.find((c) => c.id === $("#cat").value);
     show("#consF", t === "buy" && !!cat?.consumable);
     show("#delF", $("#del").checked); show("#colNoteF", $("#col").checked);
@@ -108,6 +115,7 @@ export function renderList() {
       await S.be.del("listings/" + l.id); S.editingId = null; toast("Listing deleted"); go("profile");
     };
   }
+  $("#orig").onchange = (e) => $("#origMore").classList.toggle("hide", !e.target.checked);
   $("#lf").onsubmit = async (e) => {
     e.preventDefault();
     const t = type(), err = $("#lErr"), btn = $("#lf [type=submit]");
@@ -121,6 +129,7 @@ export function renderList() {
       delivery: t !== "service" && $("#del").checked, deliveryFee: cents($("#dFee").value), deliveryRadiusKm: +$("#dRad").value || 0, deliveryMin: cents($("#dMin").value),
       serviceRadiusKm: t === "service" ? +$("#sRad").value || 0 : 0,
       suburb: $("#sub").value.trim(), postcode: $("#pc").value.trim(), updatedAt: Date.now(),
+      original: t !== "service" && $("#orig").checked, originalNote: t !== "service" && $("#orig").checked ? $("#origNote").value.trim() : "",
     };
     const cat = CATS.find((c) => c.id === data.category);
     data.consumable = t === "buy" && !!cat?.consumable;

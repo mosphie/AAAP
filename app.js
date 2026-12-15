@@ -1,4 +1,4 @@
-import { cfg, S, $, esc, go, toast, closeModal, isAdmin, loadLoc } from "./core.js";
+import { cfg, S, $, esc, go, toast, closeModal, isAdmin, loadLoc, activeSuspension } from "./core.js";
 const modalOpen = () => !$("#modal").classList.contains("hide");
 import { createLocalStore, createFirebaseStore, createSupabaseStore } from "./store.js";
 import { renderHome, renderSearch, openItem, refreshResults } from "./browse.js";
@@ -9,6 +9,8 @@ import { renderLegal, showStorageNotice, legalPage } from "./legal.js";
 import { openModal } from "./core.js";
 import { renderAdmin, refreshAdmin } from "./admin.js";
 import { renderMfaCode, changePasswordForm } from "./security.js";
+import { startMonitoring } from "./monitor.js";
+import { renderDashboard, refreshDashboard } from "./dashboard.js";
 
 const ICONS = {
   home: '<path d="M3 11 12 4l9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
@@ -30,12 +32,20 @@ let unsubs = [], knownRequests = null;
     S.be = cfg.supabase && cfg.supabase.url ? await createSupabaseStore(cfg.supabase)
       : cfg.firebase ? await createFirebaseStore(cfg.firebase) : createLocalStore();
   } catch (e) { console.error(e); S.be = createLocalStore(); toast("Couldn't connect to the database, so AAT is running in demo mode. Check config.js."); }
+  startMonitoring();
   if (S.be.mode === "demo") {
     $("#modeBanner").classList.remove("hide");
     $("#modeText").innerHTML = "<b>Demo mode.</b> Everything is saved only in this browser. Follow README Part 2 to share one marketplace with everyone.";
   }
+  // If the guardian froze the platform (full lockdown), tell everyone instead of showing confusing errors.
+  if (S.be.lockdownLevel) S.be.lockdownLevel().then((lv) => {
+    if (lv !== "full") return;
+    $("#modeBanner").classList.remove("hide");
+    $("#modeText").innerHTML = "<b>AAT is paused for a security check.</b> You can browse, but listing, ordering and messages are switched off for now. Your details are safe.";
+  }).catch(() => {});
   S.be.listen("listings", [], (rows) => { S.listings = rows; refresh("listings"); }, (e) => toast(e.message));
   S.be.listen("reviews", [], (rows) => { S.reviews = rows; refresh("reviews"); }, (e) => toast(e.message));
+  if (S.be.mode === "demo") S.be.listen("suspensions", [], (rows) => { S.held = new Set(rows.filter(activeSuspension).map((x) => x.id)); refresh("listings"); }, () => {});
   S.be.onAuth(onAuth);
   window.addEventListener("hashchange", route);
   $("#modalClose").onclick = closeModal;
@@ -47,7 +57,7 @@ async function onAuth(u) {
   if (u && S.user && u.uid === S.user.uid) { S.user = u; return; }
   unsubs.forEach((f) => f()); unsubs = [];
   S.user = u; S.profile = null; S.priv = null; S.orders = []; S.suspended = false; knownRequests = null; S.activityRole = "consumer"; S.editingId = null;
-  S.consents = []; S.consentsLoaded = false; S.tourShown = false; S.mfaPending = false;
+  S.consents = []; S.consentsLoaded = false; S.tourShown = false; S.mfaPending = false; S.enquiries = [];
   S.isAdminEmail = !!u && (cfg.adminEmails || []).map((e) => e.toLowerCase()).includes(u.email);
   // Two-step sign-in: if this account has an authenticator app, nothing loads until the 6-digit code is entered.
   if (u && S.be.mfaNeeded) {
@@ -57,7 +67,7 @@ async function onAuth(u) {
   if (u) {
     try {
       const [p, pv, sus] = await Promise.all([S.be.get("profiles/" + u.uid), S.be.get("private/" + u.uid), S.be.get("suspensions/" + u.uid)]);
-      S.profile = S.profile || p; S.priv = S.priv || pv; S.suspended = !!sus;
+      S.profile = S.profile || p; S.priv = S.priv || pv; S.suspension = sus; S.suspended = activeSuspension(sus);
       // Supabase: details typed at sign-up wait in the account until the email is confirmed and the person logs in.
       const pending = u.meta && u.meta.aatProfile;
       if (!S.profile && pending && pending.pub && pending.pub.name) {
@@ -79,8 +89,27 @@ async function onAuth(u) {
     };
     unsubs.push(S.be.listen("consents", [["userId", "==", u.uid]], (r) => { const first = !S.consentsLoaded; S.consents = r; S.consentsLoaded = true; if (first && !S.joining) route(); }, () => { S.consentsLoaded = true; }));
     unsubs.push(S.be.listen("orders", [["consumerId", "==", u.uid]], (r) => { asC = r; merge(); }, (e) => toast(e.message)));
+    // "Ask the seller" chats I'm in, as buyer or seller. New chats from buyers pop up as a note.
+    let eB = [], eS = [], knownChats = null;
+    const mergeChats = () => {
+      const m = new Map(); [...eB, ...eS].forEach((e) => m.set(e.id, e)); S.enquiries = [...m.values()];
+      if (knownChats) eS.filter((e) => !knownChats.has(e.id)).forEach((e) => toast(`${e.buyerName} asked about ${e.listingTitle}`));
+      knownChats = new Set(eS.map((e) => e.id)); refresh("orders");
+    };
+    unsubs.push(S.be.listen("enquiries", [["buyerId", "==", u.uid]], (r) => { eB = r; mergeChats(); }, () => {}));
+    unsubs.push(S.be.listen("enquiries", [["sellerId", "==", u.uid]], (r) => { eS = r; mergeChats(); }, () => {}));
     unsubs.push(S.be.listen("orders", [["providerId", "==", u.uid]], (r) => { asP = r; merge(); }, (e) => toast(e.message)));
     if (S.joining) return renderNav();
+    // Admins: warn straight away if the guardian found something serious or switched on a lockdown.
+    S.secAlert = null;
+    if (S.be.mode !== "demo" && isAdmin() && S.be.securityReport) S.be.securityReport().then((rep) => {
+      if (!rep || S.user !== u) return;
+      const locked = rep.lockdown && rep.lockdown.level && rep.lockdown.level !== "off";
+      if (locked || rep.status === "critical") {
+        S.secAlert = locked ? "lockdown" : "critical"; renderNav();
+        toast(locked ? "AAT is in LOCKDOWN. Open Admin › Security & health." : "Security problem found. Open Admin › Security & health.");
+      }
+    }).catch(() => {});
   }
   route();
 }
@@ -107,10 +136,10 @@ export function route() {
   if (S.user && S.profile && S.consentsLoaded && S.priv && !S.priv.onboardedAt && !S.tourShown) { S.tourShown = true; setTimeout(() => welcomeTour(openModal, closeModal), 50); }
   if (r.startsWith("item-")) { renderHome(); openItem(r.slice(5)); return; }
   if (r.startsWith("order-")) { if (!S.user) { S.after = r; return renderLogin(); } renderActivity(); openOrder(r.slice(6)); return; }
-  if (["list", "activity", "profile", "admin"].includes(r) && !S.user) { S.after = r; return renderLogin(); }
+  if (["list", "activity", "profile", "admin", "dashboard"].includes(r) && !S.user) { S.after = r; return renderLogin(); }
   if (S.user && !S.profile && r !== "join") return renderJoin(true);
   if (r === "admin" && !isAdmin()) r = "home";
-  const views = { home: renderHome, search: renderSearch, list: renderList, activity: renderActivity, profile: renderProfile, admin: renderAdmin, login: renderLogin, join: () => renderJoin(false) };
+  const views = { home: renderHome, search: renderSearch, list: renderList, activity: renderActivity, profile: renderProfile, dashboard: renderDashboard, admin: renderAdmin, login: renderLogin, join: () => renderJoin(false) };
   (views[r] || renderHome)();
   window.scrollTo(0, 0);
 }
@@ -126,6 +155,7 @@ function refresh(what) {
   if (r === "search") refreshResults(false);
   if (r === "activity" || r.startsWith("order-")) refreshActivity();
   if (r === "profile") refreshProfile();
+  if (r === "dashboard") refreshDashboard();
   if (r === "admin") refreshAdmin(what);
   refreshOrder();
 }
@@ -143,7 +173,9 @@ function renderNav() {
   const a = (h, t, cls = "btn ghost") => `<a class="${cls}" href="#${h}" ${r === h ? 'aria-current="page"' : ""}>${t}</a>`;
   if (S.mfaPending) { $("#tnav").innerHTML = ""; $("#bnav").innerHTML = ""; return; }
   $("#tnav").innerHTML = a("home", "Home") + a("search", "Search") +
-    (S.user ? a("activity", "Activity" + dot) + a("profile", "Profile") + (isAdmin() ? a("admin", "Admin") : "") : a("login", "Log in", "btn")) +
+    (S.user ? a("dashboard", "Dashboard") + a("activity", "Activity" + dot) + a("profile", "Profile") + (isAdmin() ? a("admin", "Admin" + (S.secAlert ? ` <span class="badge-dot" style="background:#b42318" aria-label="security alert">!</span>` : "")) : "") + `<button class="btn ghost" type="button" id="navLogout">Log out</button>` : a("login", "Log in", "btn")) +
     a("list", "+ List something", "btn primary");
+  const lo = $("#navLogout");
+  if (lo) lo.onclick = async () => { try { await S.be.logout(); toast("Logged out"); go("home"); } catch (x) { toast(x.message); } };
 }
 export { esc, go };

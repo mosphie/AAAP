@@ -1,6 +1,7 @@
-import { cfg, S, $, $$, esc, img, money, dateStr, initial, go, toast, busy, TYPES, priceLabel, ratingFor, stars, availLabel, pct } from "./core.js";
+import { cfg, S, $, $$, esc, img, money, dateStr, initial, go, toast, busy, TYPES, priceLabel, ratingFor, buyerRatingFor, stars, availLabel, pct } from "./core.js";
 import { statusPill } from "./activity.js";
 import { AGREEMENTS, legalInfo } from "./legal.js";
+import { trustSectionHtml, bindTrustSection, badgesHtml } from "./trust.js";
 import { passwordProblem, loginWait, loginFailed, loginOk, waitText, mountCaptcha, securitySettingsHtml, bindSecuritySettings } from "./security.js";
 
 let tab = "details";
@@ -71,7 +72,12 @@ export function consentRows(uid, decisions, method, at = Date.now()) {
   const v = legalInfo().termsVersion;
   return decisions.map(([doc, accepted]) => ({ userId: uid, doc, version: v, accepted: !!accepted, method, at }));
 }
-export async function saveConsents(rows) { for (const r of rows) await S.be.add("consents", r); }
+export async function saveConsents(rows) {
+  for (const r of rows) await S.be.add("consents", r);
+  // Update the local copy straight away, so the app doesn't wait for the database to send the list back.
+  const have = new Set((S.consents || []).map((c) => c.doc + "|" + c.version + "|" + c.at));
+  S.consents = [...(S.consents || []), ...rows.filter((r) => !have.has(r.doc + "|" + r.version + "|" + r.at))];
+}
 
 export function renderJoin(mustFinish) {
   if (S.user && S.profile) return go("home");
@@ -157,7 +163,7 @@ export function renderJoin(mustFinish) {
     try {
       const u = S.user || (await S.be.register(J.email, J.pw, { pub, priv: privFull, decisions, at }, { captchaToken }));
       if (u && u.needsConfirm) {
-        S.joining = false; J.pw = "";
+        S.joining = false; Object.assign(J, { step: 1, email: "", pw: "", ageOk: false, agreed: {}, marketing: false });
         v.innerHTML = `<section class="page auth"><h1>Check your email</h1><p>We sent a confirmation link to <b>${esc(u.email)}</b>. Open it on this device, then log in. Your profile and agreements are saved and appear when you first log in.</p><p class="muted">No email after a few minutes? Check spam, or <a href="#join">try again</a>.</p><a class="btn primary" href="#login">Go to log in</a></section>`;
         return;
       }
@@ -210,16 +216,28 @@ export function welcomeTour(openModal, closeModal) {
   draw();
 }
 
+/* ---------------- account on hold / banned ---------------- */
+export function holdText() {
+  const s = S.suspension || {};
+  if (s.auto === "hold" && s.until) return `Your account is on hold until ${dateStr(s.until)} because of low seller ratings. You can't list, sell or order until then. ${s.reason ? "(" + s.reason + ")" : ""} If you think this is wrong, contact ${legalInfo().supportEmail}.`;
+  if (s.auto === "security") return `Your account is temporarily locked for a security check${s.until ? " until " + dateStr(s.until) : ""}, and you were signed out of other devices.${s.reason ? " Reason: " + s.reason + "." : ""} If this wasn't you or you think it's a mistake, contact ${legalInfo().supportEmail}.`;
+  if (s.auto === "ban") return `Your account is banned after repeated holds for low seller ratings. Contact ${legalInfo().supportEmail} if you think this is wrong.`;
+  return `Your account is suspended${s.until ? " until " + dateStr(s.until) : ""}. You can't list, sell or order until AAT support reviews it.${s.reason ? " Reason: " + s.reason : ""}`;
+}
+
 /* ---------------- profile ---------------- */
 export function renderProfile() {
-  const r = ratingFor(S.user.uid);
+  const r = ratingFor(S.user.uid), rb = buyerRatingFor(S.user.uid);
   $("#view").innerHTML = `<section class="page">
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:-8px"><a class="btn small" href="#dashboard">My dashboard</a><button class="btn small" type="button" id="topLogout">Log out</button></div>
     <div class="who" style="background:none;padding:0;margin-bottom:6px"><span class="avatar" style="width:64px;height:64px;font-size:26px">${initial(S.profile.name)}</span>
-      <div><h1 style="margin:0">${esc(S.profile.name)}</h1><div class="meta">${stars(r.avg, r.count)}<span>${esc(S.profile.suburb)}</span>${S.profile.isBusiness ? `<span class="pill">Business${S.profile.businessName ? ": " + esc(S.profile.businessName) : ""}</span>` : ""}<span>Member since ${esc(dateStr(S.profile.createdAt))}</span></div></div></div>
-    ${S.suspended ? `<p class="err">Your account is suspended. You can't list or book until AAT support reviews it.</p>` : ""}
+      <div><h1 style="margin:0">${esc(S.profile.name)}</h1><div class="meta"><span class="muted">As seller</span>${stars(r.avg, r.count)}<span class="muted">As buyer</span>${stars(rb.avg, rb.count)}<span>${esc(S.profile.suburb)}</span>${S.profile.isBusiness ? `<span class="pill">Business${S.profile.businessName ? ": " + esc(S.profile.businessName) : ""}</span>` : ""}<span>Member since ${esc(dateStr(S.profile.createdAt))}</span></div></div></div>
+    ${badgesHtml(S.profile, { since: false })}
+    ${S.suspended ? `<p class="err">${esc(holdText())}</p>` : ""}
     <div class="tabs" role="tablist" id="ptabs">${[["details", "Details"], ["listings", "My listings"], ["earnings", "Earnings"], ["history", "History"], ["reviews", "Reviews"], ["settings", "Settings"]]
       .map(([k, t]) => `<button class="tab" role="tab" data-t="${k}" aria-selected="${tab === k}">${t}</button>`).join("")}</div>
     <div id="ptab"></div></section>`;
+  $("#topLogout").onclick = async () => { await S.be.logout(); toast("Logged out"); go("home"); };
   $("#ptabs").onclick = (e) => { const b = e.target.closest(".tab"); if (!b) return; tab = b.dataset.t; $$("#ptabs .tab").forEach((x) => x.setAttribute("aria-selected", x === b)); drawTab(true); };
   drawTab(true);
 }
@@ -237,12 +255,13 @@ function drawTab() {
           <div class="facts" style="display:grid"><span>${v ? "✓ Email verified" : "Email not verified yet"}</span>
           ${!v && S.be.mode === "live" ? `<button class="btn small" id="verify" type="button">Resend verification email</button>` : ""}
           <span>${S.priv?.phone ? "✓ Mobile added" : "No mobile yet"} <span class="muted small">(SMS check before launch)</span></span>
-          <span class="muted small">ID verification: coming in Phase 2</span></div></fieldset>
+          </div></fieldset>
+        ${trustSectionHtml()}
         <fieldset><legend>Saved addresses</legend><div id="addrList" class="list"></div>
           <form id="addrForm" style="display:flex;gap:8px"><input id="newAddr" class="locbtn" style="flex:1;border-radius:12px" placeholder="Street, suburb, postcode" aria-label="New address"><button class="btn">Add</button></form>
           <span class="hint">Private. Used for deliveries and services at your place.</span></fieldset>
       </div></div>`;
-    bindBiz();
+    bindBiz(); bindTrustSection();
     const ver = $("#verify"); if (ver) ver.onclick = async () => { try { await S.be.sendVerification(S.user.email); toast("Verification email sent"); } catch (x) { toast(x.message); } };
     const drawAddr = () => {
       const a = S.priv?.addresses || [];
@@ -314,6 +333,9 @@ function drawTab() {
         <p class="hint">AAT never records your screen or keystrokes and uses no advertising trackers. <a href="#privacy">Privacy Policy</a> · <a href="#cookies">Storage and tracking</a></p>
         <div class="pills"><button class="btn" id="export">Download my data</button><button class="btn danger" id="delete">Delete my account</button></div>
         <div id="privMsg" class="hint"></div></fieldset>
+      <fieldset><legend>Contact sharing</legend>
+        <p class="small" style="margin:0">In chats and orders, contact details can only be swapped when you and the other person have both passed AAT's checks (email confirmed, mobile added, 18+, terms accepted, not on hold). You choose what to share each time. These are ticked by default:</p>
+        <div class="pills" id="sharePrefs">${[["phone", "Mobile"], ["email", "Email"], ["address", "Address"]].map(([k, t]) => `<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" value="${k}" ${((p.sharePrefs || ["phone"]).includes(k)) ? "checked" : ""}>${t}</label>`).join("")}</div></fieldset>
       <fieldset><legend>Blocked people</legend><div id="blockedList" class="small"></div></fieldset>
       <fieldset><legend>Your agreements</legend><div id="consentList" class="small"></div></fieldset>
       <fieldset><legend>Payment methods</legend><p class="muted" style="margin:0">Simulated in this test version. Card payments through Stripe come before launch.</p></fieldset>
@@ -325,6 +347,10 @@ function drawTab() {
       $("#blockedList").innerHTML = bl.length ? bl.map((id) => { const l = S.listings.find((x) => x.providerId === id); return `<div class="pills" style="justify-content:space-between;align-items:center"><span>${esc(l ? l.providerName : "A member")}</span><button class="btn small" data-unblock="${esc(id)}">Unblock</button></div>`; }).join("") : `<span class="muted">Nobody blocked. Use "Block this person" on a listing.</span>`;
     };
     drawBlocked();
+    $("#sharePrefs").onchange = async () => {
+      const list = $$("#sharePrefs input:checked").map((x) => x.value);
+      try { await S.be.set("private/" + uid, { sharePrefs: list }, true); S.priv = { ...(S.priv || {}), sharePrefs: list }; toast("Saved"); } catch (x) { toast(x.message); }
+    };
     $("#blockedList").onclick = async (e) => {
       const b = e.target.closest("[data-unblock]"); if (!b) return;
       const list = ((S.priv && S.priv.blocked) || []).filter((x) => x !== b.dataset.unblock);
