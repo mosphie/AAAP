@@ -1,7 +1,10 @@
+import { openEnquiryForListing } from "./chat.js";
+import { badgesHtml } from "./trust.js";
+import { holdText } from "./profile.js";
 import {
   cfg, S, $, $$, esc, img, money, dtStr, dateStr, initial, go, toast, busy, openModal, closeModal,
   TYPES, CATS, catName, CONDITIONS, priceLabel, quote, rentalUnits, km, distLabel, saveLoc, locate, geocode,
-  ratingFor, stars, isAvailNow, isAvailToday, availLabel, inStock, parseQuery, scoreListing, localInput, pct, ensureVerified,
+  ratingFor, itemRatingFor, stars, isAvailNow, isAvailToday, availLabel, inStock, parseQuery, scoreListing, localInput, pct, ensureVerified,
 } from "./core.js";
 
 const PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z" fill="currentColor"/><circle cx="12" cy="10" r="2.6" fill="#fff"/></svg>';
@@ -9,12 +12,14 @@ const TYPE_COLOR = { rent: "#1f56ff", buy: "#e04600", service: "#7b2ff7" };
 const CAT_COLORS = ["#e04600", "#1f56ff", "#7b2ff7", "#0b7a43", "#b4005a", "#14141a", "#9a5b00", "#00708a"];
 let map = null, mapLayer = null;
 
-const active = () => S.listings.filter((l) => l.status === "active" && inStock(l));
+const blocked = () => new Set((S.priv && S.priv.blocked) || []);
+// Live mode: the database already hides listings of sellers on hold. Demo mode: S.held (see app.js).
+const active = () => { const b = blocked(), h = S.held || new Set(); return S.listings.filter((l) => l.status === "active" && inStock(l) && !b.has(l.providerId) && !h.has(l.providerId)); };
 const here = () => S.loc || cfg.defaultLocation;
 
 /* ---------- shared pieces ---------- */
 export function card(l) {
-  const ph = img(l.photos?.[0]), d = km(S.loc, l), r = ratingFor(l.providerId);
+  const ph = img(l.photos?.[0]), d = km(S.loc, l), ir = itemRatingFor(l.id), r = ir.count ? ir : ratingFor(l.providerId);
   return `<button class="card" data-id="${esc(l.id)}">
     <div class="thumb">${ph ? `<img src="${esc(ph)}" alt="" loading="lazy">` : `<span class="ph">${initial(l.title)}</span>`}
       <span class="ttag ${esc(l.type)}">${TYPES[l.type]?.short || ""}</span>
@@ -39,7 +44,7 @@ export function openLocation(after) {
   openModal(`<div class="info" style="max-width:520px"><h2>Where are you?</h2>
     <p class="muted" style="margin:0">AAT shows what's nearby. Your exact location is never shown to anyone.</p>
     <button class="btn dark" id="useGps">${PIN} Use my current location</button>
-    <form id="locForm" class="field"><label for="locText">Or type a suburb or postcode</label>
+    <form id="locForm" class="field"><label for="locText">Or type a suburb or postcode <span class="muted small">(looked up with OpenStreetMap)</span></label>
       <div style="display:flex;gap:8px"><input id="locText" placeholder="e.g. Newtown NSW or 2042" value="${esc(S.loc && S.loc.label !== "Current location" ? S.loc.label : "")}"><button class="btn" type="submit">Set</button></div></form>
     <div class="err" id="locErr"></div></div>`);
   const done = (loc) => { saveLoc(loc); closeModal(); toast(`Showing results near ${loc.label}`); after && after(); };
@@ -51,7 +56,7 @@ export function openLocation(after) {
 export function renderHome() {
   $("#view").innerHTML = `<section class="hero">
       <span class="kick">ANYTHING. ANYWHERE. ANYTIME.</span>
-      <h1>${esc(cfg.tagline || "Whatever you need, find it nearby.")}</h1>
+      <h1>${esc(cfg.tagline || "Whatever you need, find it nearby.").replace(/(nearby\.?)$/i, '<span class="grad">$1</span>')}</h1>
       <p>Hire it, buy it or book someone to do it, from people near you. Collect it or get it delivered.</p>
       <form class="searchbar" id="homeSearch" role="search"><input id="hq" type="search" placeholder="Try “marshmallows near me” or “drill for tomorrow”" aria-label="Search AAT"><button class="btn primary">Search</button></form>
       ${locBar()}
@@ -181,7 +186,7 @@ export function refreshResults(home) {
   const rows = results(), p = parseQuery(S.search.q);
   $("#hints").innerHTML = p.hints.length ? `<span class="muted" style="background:none;padding:0">Searching for</span>${p.words.length ? `<span>${esc(p.words.join(" "))}</span>` : ""}${p.hints.map((h) => `<span>${esc(h)}</span>`).join("")}` : "";
   $("#count").textContent = `${rows.length} result${rows.length === 1 ? "" : "s"}${S.loc && S.search.radius ? ` within ${S.search.radius} km` : ""}`;
-  if (S.logSearch) { S.logSearch = false; S.be.add("searches", { q: S.search.q.slice(0, 120), results: rows.length, type: S.search.type, at: Date.now(), uid: S.user?.uid || null }).catch(() => {}); }
+  if (S.logSearch) { S.logSearch = false; S.be.add("searches", { q: S.search.q.slice(0, 120), results: rows.length, type: S.search.type, at: Date.now(), uid: S.user && S.priv?.analytics ? S.user.uid : null }).catch(() => {}); }
   if (S.search.view === "map") return drawMap(box, rows);
   if (map) { map.remove(); map = null; }
   box.innerHTML = rows.length ? `<div class="grid">${rows.map(card).join("")}</div>`
@@ -191,18 +196,39 @@ export function refreshResults(home) {
   const w = $("#wider"); if (w) w.onclick = () => { S.search.radius = 0; Object.assign(S.search, { when: "any", cat: "all", min: "", max: "", rating: 0, condition: "any" }); renderSearch(); };
 }
 
+// The map is opt-in: loading it sends the viewer's IP address to OpenStreetMap and cdnjs.
+const mapAllowed = () => { if (!(cfg.privacy || {}).askBeforeMap) return true; try { return localStorage.getItem("aat.mapOk") === "1" || S.mapOkOnce; } catch { return !!S.mapOkOnce; } };
+let leafletLoading = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve();
+  if (leafletLoading) return leafletLoading;
+  leafletLoading = new Promise((res, rej) => {
+    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"; css.crossOrigin = "anonymous"; css.referrerPolicy = "no-referrer"; document.head.appendChild(css);
+    const js = document.createElement("script"); js.src = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"; js.crossOrigin = "anonymous"; js.referrerPolicy = "no-referrer";
+    js.onload = res; js.onerror = () => { leafletLoading = null; rej(new Error("map failed")); }; document.head.appendChild(js);
+  });
+  return leafletLoading;
+}
 function drawMap(box, rows) {
+  if (!mapAllowed()) {
+    box.innerHTML = `<div class="empty"><h3>Show the map?</h3><p class="muted">The map is drawn by OpenStreetMap. Loading it shares your IP address with OpenStreetMap and the cdnjs code service, the way any website does. AAT doesn't send them anything else.</p>
+      <label class="tick" style="justify-content:center;margin:8px 0"><input type="checkbox" id="mapRemember"> Remember my choice on this device</label>
+      <div class="pills" style="justify-content:center"><button class="btn primary" id="mapYes">Show map</button><button class="btn" id="mapNo">Use list instead</button></div></div>`;
+    $("#mapYes").onclick = () => { S.mapOkOnce = true; if ($("#mapRemember").checked) { try { localStorage.setItem("aat.mapOk", "1"); } catch {} } refreshResults(false); };
+    $("#mapNo").onclick = () => { S.search.view = "list"; renderSearch(); };
+    return;
+  }
   if (!window.L) {
-    S.mapTries = (S.mapTries || 0) + 1;
-    if (S.mapTries > 15) { box.innerHTML = `<div class="empty"><h3>The map couldn't load</h3><p class="muted">Check your internet connection, or use List view.</p></div>`; S.mapTries = 0; return; }
-    box.innerHTML = `<p class="muted">Loading map…</p>`; setTimeout(() => S.search.view === "map" && refreshResults(false), 400); return;
+    box.innerHTML = `<p class="muted">Loading map…</p>`;
+    loadLeaflet().then(() => S.search.view === "map" && refreshResults(false)).catch(() => { box.innerHTML = `<div class="empty"><h3>The map couldn't load</h3><p class="muted">Check your internet connection, or use List view.</p></div>`; });
+    return;
   }
   S.mapTries = 0;
   if (!map || !box.querySelector("#map")) {
     box.innerHTML = `<div id="map" role="application" aria-label="Map of listings"></div><p class="hint">Pins show approximate areas, never exact addresses.</p>`;
     const c = here();
     map = L.map("map").setView([c.lat, c.lng], S.search.radius ? Math.max(9, 15 - Math.log2(S.search.radius * 2)) : 12);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap contributors" }).addTo(map);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, referrerPolicy: "strict-origin-when-cross-origin", attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors' }).addTo(map);
   }
   if (mapLayer) mapLayer.remove();
   mapLayer = L.layerGroup().addTo(map);
@@ -226,10 +252,12 @@ export async function openItem(id) {
   if (!l) { if (S.listings.length) toast("That listing is no longer available."); return; }
   const mine = S.user && l.providerId === S.user.uid;
   const photos = (l.photos || []).map(img).filter(Boolean);
-  const d = km(S.loc, l), r = ratingFor(l.providerId);
+  const d = km(S.loc, l), r = ratingFor(l.providerId), ir = itemRatingFor(l.id);
   let prov = null; try { prov = await S.be.get("profiles/" + l.providerId); } catch {}
-  const revs = S.reviews.filter((x) => x.revieweeId === l.providerId).sort((a, b) => b.createdAt - a.createdAt).slice(0, 3);
+  const revs = S.reviews.filter((x) => x.revieweeId === l.providerId && x.role !== "provider").sort((a, b) => b.createdAt - a.createdAt).slice(0, 3);
   const facts = [];
+  if (l.original) facts.push(["Genuine?", `The seller says this is an original, genuine item${l.originalNote ? `: ${esc(l.originalNote)}` : "."}<br><span class="muted small">Not checked by AAT. Ask to see the receipt or serial number before you pay, and report fakes.</span>`]);
+  facts.push([l.type === "service" ? "Service rating" : "Item rating", ir.count ? stars(ir.avg, ir.count) : `<span class="muted">No ratings yet</span>`]);
   if (l.condition && l.type !== "service") facts.push(["Condition", esc(l.condition)]);
   if (l.type === "buy") { facts.push(["In stock", `${esc(l.quantity)}${l.unit ? " × " + esc(l.unit) : ""}`]); }
   if (l.consumable) {
@@ -246,17 +274,28 @@ export async function openItem(id) {
   if (l.type === "rent") facts.push(["Booked", upcoming.length ? upcoming.slice(0, 4).map((b) => `${esc(dtStr(b.start))} – ${esc(dtStr(b.end))}`).join("<br>") : "No upcoming bookings"]);
 
   openModal(`<div class="detail">
-    <div class="gallery">${photos.length ? photos.map((p) => `<div><img src="${esc(p)}" alt=""></div>`).join("") : `<div><span class="ph" style="font-size:96px;font-weight:800;color:var(--line)">${initial(l.title)}</span></div>`}</div>
+    <div class="gallery protect">${photos.length ? photos.map((p) => `<div><img src="${esc(p)}" alt="" draggable="false"></div>`).join("") : `<div><span class="ph" style="font-size:96px;font-weight:800;color:var(--line)">${initial(l.title)}</span></div>`}</div>
     <div class="info">
       <div class="pills"><span class="ttag ${esc(l.type)}" style="position:static">${TYPES[l.type]?.label}</span><span class="pill">${esc(catName(l.category))}</span></div>
       <div><h2 style="margin-bottom:4px">${esc(l.title)}</h2><div class="bigprice">${priceLabel(l)}</div></div>
       <div class="meta"><span>${isAvailNow(l) ? `<span class="now" style="position:static;display:inline-flex">Now</span> ` : ""}${esc(availLabel(l))}</span><span>${esc(l.suburb)} ${esc(l.postcode || "")}</span>${d != null ? `<span>${distLabel(d)} away</span>` : ""}</div>
       ${l.description ? `<p style="margin:0;white-space:pre-wrap">${esc(l.description)}</p>` : ""}
       <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
-      <div class="who"><span class="avatar">${initial(prov?.name || l.providerName)}</span><div><b>${esc(prov?.name || l.providerName || "Provider")}</b><div class="small">${stars(r.avg, r.count)} <span class="muted">· ${esc(prov?.suburb || "")}${prov?.createdAt ? " · since " + dateStr(prov.createdAt) : ""}</span></div></div></div>
-      ${revs.length ? `<div class="small">${revs.map((x) => `<p style="margin:4px 0"><span class="stars">${"★".repeat(x.rating)}</span> ${esc(x.text || "")}</p>`).join("")}</div>` : ""}
+      <div class="who"><span class="avatar">${initial(prov?.name || l.providerName)}</span><div><b>${esc(prov?.name || l.providerName || "Provider")}</b><div class="small"><span class="muted">Seller</span> ${stars(r.avg, r.count)} <span class="muted">· ${esc(prov?.suburb || "")}</span></div>${badgesHtml(prov, { sales: S.reviews.filter((x) => x.revieweeId === l.providerId && x.role === "consumer").length })}</div></div>
+      <p class="small muted" style="margin:0">AAT is the meeting place only: the deal, returns and refunds are between you and the ${l.type === "service" ? "provider" : "seller"}. Check their badges and reviews, pay through AAT, and keep messages in AAT.</p>
+      ${revs.length ? `<div class="small">${revs.map((x) => `<p style="margin:4px 0"><span class="badge ok" style="font-size:11px;padding:1px 7px">✓ Verified purchase</span> <span class="stars" aria-label="Seller ${x.rating} of 5">${"★".repeat(x.rating)}${"☆".repeat(5 - x.rating)}</span>${x.itemRating ? ` <span class="muted small">item ${x.itemRating}/5</span>` : ""} ${esc(x.text || "")}</p>`).join("")}</div>` : ""}
+      <div id="askRow"></div>
       <div id="act"></div>
+      ${!mine ? `<div class="pills"><button class="btn ghost small" id="report" type="button">Report this listing</button>${S.user ? `<button class="btn ghost small" id="block" type="button">Block this person</button>` : ""}</div>` : ""}
     </div></div>`);
+  $$(".protect img").forEach((im) => { im.oncontextmenu = (e) => e.preventDefault(); });
+  const rep = $("#report"); if (rep) rep.onclick = () => reportForm(l);
+  const blk = $("#block"); if (blk) blk.onclick = async () => {
+    if (!confirm(`Block ${l.providerName || "this person"}? You won't see their listings, and they can't get orders from you. Undo any time in Profile › Settings.`)) return;
+    const list = [...new Set([...((S.priv && S.priv.blocked) || []), l.providerId])];
+    try { await S.be.set("private/" + S.user.uid, { blocked: list }, true); S.priv = { ...(S.priv || {}), blocked: list }; closeModal(); toast("Blocked. Their listings are hidden."); refreshResults(location.hash.startsWith("#search") ? false : true); }
+    catch (x) { toast(x.message); }
+  };
   const act = $("#act");
   if (mine) {
     act.innerHTML = `<p class="muted" style="margin:0">This is your listing.</p><div class="pills"><button class="btn" id="edit">Edit listing</button><button class="btn" id="toggle">${l.online === false ? "Mark available" : "Mark unavailable"}</button></div>`;
@@ -265,8 +304,11 @@ export async function openItem(id) {
     return;
   }
   if (!S.user) { act.innerHTML = `<div class="pills"><a class="btn primary" href="#login">Log in to ${l.type === "buy" ? "buy" : "book"}</a><a class="btn" href="#join">Join free</a></div>`; S.after = "item-" + l.id; act.onclick = () => closeModal(); return; }
-  if (S.suspended) { act.innerHTML = `<p class="err">Your account is suspended. Contact support.</p>`; return; }
+  if (S.suspended) { act.innerHTML = `<p class="err">${esc(holdText())}</p>`; return; }
   if (!inStock(l)) { act.innerHTML = `<p class="st cancelled">Sold out</p>`; return; }
+  if (blocked().has(l.providerId)) { act.innerHTML = `<p class="muted">You've blocked this person. Unblock them in Profile › Settings to order.</p>`; return; }
+  const ask = $("#askRow");
+  if (ask) { ask.innerHTML = `<button class="btn" id="askBtn" type="button">💬 Ask the ${l.type === "service" ? "provider" : "seller"} before ordering</button>`; $("#askBtn").onclick = () => openEnquiryForListing(l); }
   checkoutForm(l, act, d);
 }
 
@@ -309,7 +351,7 @@ function checkoutForm(l, act, dist) {
     const u = units(), q = quote(l, u, m);
     $("#sum").innerHTML = u ? `<div><span>${u} × ${esc(unitWord())} @ ${money(l.price)}</span><span>${money(q.subtotal)}</span></div>
       ${q.deliveryFee ? `<div><span>Delivery</span><span>${money(q.deliveryFee)}</span></div>` : ""}
-      <div><span>AAT service fee (${pct(cfg.serviceFeeRate ?? 0.05)})</span><span>${money(q.serviceFee)}</span></div>
+      ${q.serviceFee ? `<div><span>AAT service fee (${pct(cfg.serviceFeeRate)})</span><span>${money(q.serviceFee)}</span></div>` : `<div class="small muted"><span>No AAT fee for buyers</span><span>$0.00</span></div>`}
       <div class="total"><span>You pay</span><span>${money(q.total)}</span></div>
       ${l.type === "rent" && l.deposit ? `<div class="small muted"><span>Plus refundable deposit held at handover</span><span>${money(l.deposit)}</span></div>` : ""}`
       : `<div><span class="err">Choose a return time after the start time.</span></div>`;
@@ -359,5 +401,25 @@ function checkoutForm(l, act, dist) {
       closeModal(); toast("Request sent. You'll see it in Activity when the provider responds.");
       S.activityRole = "consumer"; go("activity");
     } catch (x) { err.textContent = x.message; busy(btn, false); }
+  };
+}
+
+/* ---------- report a listing (stolen photos, scams, prohibited items) ---------- */
+const REPORT_REASONS = ["Stolen or copied photos", "Scam or fake listing", "Fake, counterfeit or replica item", "Prohibited item", "Unsafe or expired food", "Offensive content", "Wrong category or misleading", "Other"];
+function reportForm(l) {
+  const act = $("#act");
+  if (!S.user) { act.innerHTML = `<p class="small">Please <a href="#login">log in</a> to report a listing. Copyright owners without an account can email ${esc((cfg.legal || {}).copyrightEmail || "AAT")}.</p>`; S.after = "item-" + l.id; return; }
+  act.innerHTML = `<form class="form" id="rpf" style="gap:10px"><b>Report this listing</b>
+    <div class="field"><label for="rpR">What's wrong?</label><select id="rpR">${REPORT_REASONS.map((r) => `<option>${r}</option>`).join("")}</select></div>
+    <div class="field"><label for="rpD">Details</label><textarea id="rpD" maxlength="1000" placeholder="For copied photos, say where the original is (for example a link)."></textarea></div>
+    <div class="err" id="rpE"></div><div class="pills"><button class="btn primary" type="submit">Send report</button><button class="btn ghost" type="button" id="rpX">Cancel</button></div>
+    <span class="hint">Reports are private. The person who listed it isn't told who reported it.</span></form>`;
+  $("#rpX").onclick = () => openItem(l.id);
+  $("#rpf").onsubmit = async (e) => {
+    e.preventDefault(); const b = e.target.querySelector("[type=submit]"); busy(b, true, "Sending…");
+    try {
+      await S.be.add("reports", { listingId: l.id, listingTitle: l.title, providerId: l.providerId, reporterId: S.user.uid, reason: $("#rpR").value, details: $("#rpD").value.trim(), status: "open", at: Date.now() });
+      act.innerHTML = `<p class="st completed" style="white-space:normal">Thanks. AAT will review this listing.</p>`;
+    } catch (x) { $("#rpE").textContent = x.message; busy(b, false); }
   };
 }

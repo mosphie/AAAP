@@ -1,9 +1,10 @@
-import { cfg, S, $, $$, esc, img, money, cents, go, toast, busy, compress, TYPES, CATS, CONDITIONS, AVAIL, geocode, locate, fuzz, pct, ensureVerified } from "./core.js";
+import { holdText } from "./profile.js";
+import { cfg, S, $, $$, esc, img, money, cents, go, toast, busy, compress, photoHash, hamming, PHOTO_MATCH, TYPES, CATS, CONDITIONS, AVAIL, geocode, locate, fuzz, pct, ensureVerified } from "./core.js";
 
 let draft = [], gps = null;
 
 export function renderList() {
-  if (S.suspended) { $("#view").innerHTML = `<section class="page"><h1>Account suspended</h1><p class="muted">You can't create listings right now. Contact support.</p></section>`; return; }
+  if (S.suspended) { $("#view").innerHTML = `<section class="page"><h1>${({ hold: "Account on hold", security: "Account locked for a security check", ban: "Account banned" })[S.suspension && S.suspension.auto] || "Account suspended"}</h1><p class="muted">${esc(holdText())}</p></section>`; return; }
   const l = S.editingId ? S.listings.find((x) => x.id === S.editingId && x.providerId === S.user.uid) : null;
   if (!l) S.editingId = null;
   draft = [...(l?.photos || [])]; gps = null;
@@ -14,7 +15,15 @@ export function renderList() {
     <form class="form" id="lf" novalidate>
       <fieldset><legend>1 · What kind of listing?</legend><div class="row2" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">${typeCards}</div></fieldset>
       <div id="rest" class="form ${v.type ? "" : "hide"}" style="max-width:none">
-      <fieldset><legend>2 · Photos</legend><div class="photos" id="ph"></div><input type="file" id="file" accept="image/*" multiple><span class="hint">Up to 4. Resized automatically.</span></fieldset>
+      <fieldset><legend>2 · Photos</legend><div class="photos" id="ph"></div><input type="file" id="file" accept="image/*" multiple>
+        <span class="hint">Up to 4. Hidden data such as GPS location is removed, and each photo is marked "AAT · ${esc(S.profile?.name || "")}".</span>
+        <label class="opt" id="rightsF"><input type="checkbox" id="rights" ${l?.photoRights ? "checked" : ""}><span><b>These are my own photos, or I have permission to use them</b><br><span class="muted small">Photos copied from other websites or other AAT listings are held for review. <a href="#copyright" target="_blank" rel="noopener">Copyright rules</a></span></span></label></fieldset>
+      <fieldset id="origF"><legend>Original or genuine? (optional)</legend>
+        <label class="opt"><input type="checkbox" id="orig" ${l?.original ? "checked" : ""}><span><b>This is an original, genuine item</b><br><span class="muted small">Not a copy, replica or fake. Selling fakes is illegal and gets accounts banned.</span></span></label>
+        <div id="origMore" class="${l?.original ? "" : "hide"}">
+          <div class="field"><label for="origNote">How can a buyer check? (shown on the listing)</label><input id="origNote" maxlength="200" value="${esc(l?.originalNote || "")}" placeholder="e.g. Receipt from JB Hi-Fi, March 2025. Serial number shown in photo 3."></div>
+          <span class="hint">Tip: add a photo of the receipt or serial number to your listing photos, with your name and address covered. Buyers check it themselves: AAT doesn't.</span></div>
+      </fieldset>
       <fieldset><legend>3 · Details</legend>
         <div class="field"><label for="title">Name</label><input id="title" maxlength="80" value="${esc(v.title)}" placeholder="e.g. Bosch cordless drill"></div>
         <div class="field"><label for="desc">Description</label><textarea id="desc" maxlength="2000" placeholder="What it is, what's included, anything to know">${esc(v.description)}</textarea></div>
@@ -61,7 +70,7 @@ export function renderList() {
       </fieldset>
       <div class="err" id="lErr"></div>
       <div class="pills"><button class="btn primary" type="submit">${l ? "Save changes" : "Publish"}</button>
-        ${l ? `<button class="btn" type="button" id="pause">${l.status === "paused" ? "Resume listing" : "Pause listing"}</button><button class="btn danger" type="button" id="delL">Delete</button>` : ""}
+        ${l ? `<button class="btn ${l.status === "review" || l.status === "removed" ? "hide" : ""}" type="button" id="pause">${l.status === "paused" ? "Resume listing" : "Pause listing"}</button><button class="btn danger" type="button" id="delL">Delete</button>` : ""}
         <a class="btn ghost" href="#profile">Cancel</a></div>
       </div>
     </form></section>`;
@@ -77,7 +86,7 @@ export function renderList() {
     const curU = $("#rateUnit").value || v.rateUnit;
     $("#rateUnit").innerHTML = units.map((u) => `<option value="${u}" ${curU === u ? "selected" : ""}>${u === "job" ? "job (fixed price)" : u}</option>`).join("");
     show("#unitF", t !== "buy"); show("#qtyF", t === "buy"); show("#packF", t === "buy"); show("#depF", t === "rent");
-    show("#condF", t !== "service"); show("#fulF", t !== "service"); show("#svcF", t === "service");
+    show("#condF", t !== "service"); show("#fulF", t !== "service"); show("#svcF", t === "service"); show("#origF", t !== "service");
     const cat = CATS.find((c) => c.id === $("#cat").value);
     show("#consF", t === "buy" && !!cat?.consumable);
     show("#delF", $("#del").checked); show("#colNoteF", $("#col").checked);
@@ -89,7 +98,7 @@ export function renderList() {
   $("#lf").addEventListener("change", sync); $("#lf").addEventListener("input", (e) => { if (["price", "unit"].includes(e.target.id)) sync(); });
   $("#ph").onclick = (e) => { const b = e.target.closest("button[data-i]"); if (b) { draft.splice(+b.dataset.i, 1); drawPh(); } };
   $("#file").onchange = async (e) => {
-    for (const f of [...e.target.files].slice(0, 4 - draft.length)) { try { draft.push(await compress(f)); } catch { toast("One photo couldn't be read."); } }
+    for (const f of [...e.target.files].slice(0, 4 - draft.length)) { try { draft.push(await compress(f, 800, 0.7, `AAT · ${S.profile?.name || ""}`)); } catch { toast("One photo couldn't be read."); } }
     e.target.value = ""; drawPh();
   };
   $("#gps").onclick = async (e) => {
@@ -106,6 +115,7 @@ export function renderList() {
       await S.be.del("listings/" + l.id); S.editingId = null; toast("Listing deleted"); go("profile");
     };
   }
+  $("#orig").onchange = (e) => $("#origMore").classList.toggle("hide", !e.target.checked);
   $("#lf").onsubmit = async (e) => {
     e.preventDefault();
     const t = type(), err = $("#lErr"), btn = $("#lf [type=submit]");
@@ -119,6 +129,7 @@ export function renderList() {
       delivery: t !== "service" && $("#del").checked, deliveryFee: cents($("#dFee").value), deliveryRadiusKm: +$("#dRad").value || 0, deliveryMin: cents($("#dMin").value),
       serviceRadiusKm: t === "service" ? +$("#sRad").value || 0 : 0,
       suburb: $("#sub").value.trim(), postcode: $("#pc").value.trim(), updatedAt: Date.now(),
+      original: t !== "service" && $("#orig").checked, originalNote: t !== "service" && $("#orig").checked ? $("#origNote").value.trim() : "",
     };
     const cat = CATS.find((c) => c.id === data.category);
     data.consumable = t === "buy" && !!cat?.consumable;
@@ -133,6 +144,7 @@ export function renderList() {
     if (!data.suburb) problems.push("add your suburb");
     if (data.consumable && data.bestBefore && new Date(data.bestBefore + "T23:59") < new Date()) problems.push("this item is past its best-before date and can't be listed");
     if (JSON.stringify(draft).length > 900000) problems.push("use fewer or smaller photos");
+    if (draft.length && !$("#rights").checked) problems.push("confirm the photos are yours or that you have permission to use them");
     if (problems.length) return (err.textContent = "Please " + problems.join(", ") + ".");
     if (!(await ensureVerified(err))) return;
     busy(btn, true, l ? "Saving…" : "Publishing…");
@@ -144,9 +156,19 @@ export function renderList() {
         catch { const f = S.loc || cfg.defaultLocation; pos = { lat: fuzz(f.lat), lng: fuzz(f.lng) }; toast("Couldn't look up that suburb, so we used your search location for the map pin."); }
       }
       Object.assign(data, pos);
+      // Stolen-photo check: compare fingerprints with every other provider's photos.
+      data.photoHashes = [];
+      for (const src of draft) { try { data.photoHashes.push(await photoHash(src)); } catch { data.photoHashes.push(""); } }
+      data.photoRights = draft.length ? true : false; data.photoRightsAt = draft.length ? Date.now() : null;
+      const copied = data.photoHashes.some((h) => h && S.listings.some((o) => o.providerId !== S.user.uid && o.status !== "removed" && (o.photoHashes || []).some((x) => hamming(h, x) <= PHOTO_MATCH)));
+      if (copied) data.status = "review";
+      else if (l && l.status === "review") data.status = "review";
       if (l) await S.be.update("listings/" + l.id, data);
-      else await S.be.add("listings", { ...data, providerId: S.user.uid, providerName: S.profile.name, status: "active", booked: [], createdAt: Date.now() });
-      S.editingId = null; draft = []; toast(l ? "Listing updated" : "Your listing is live!"); go(l ? "profile" : "home");
+      else await S.be.add("listings", { status: "active", ...data, providerId: S.user.uid, providerName: S.profile.name, booked: [], createdAt: Date.now() });
+      S.editingId = null; draft = [];
+      if (data.status === "review") toast(copied ? "A photo matches one in another listing, so AAT will review this listing before it goes live." : "Saved. This listing is still waiting for AAT review.");
+      else toast(l ? "Listing updated" : "Your listing is live!");
+      go(l || data.status === "review" ? "profile" : "home");
     } catch (x) { err.textContent = x.message; busy(btn, false); }
   };
 }

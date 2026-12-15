@@ -65,8 +65,13 @@ window.AAT_CONFIG = {
   // Popular searches shown on the home screen.
   popularSearches: ["marshmallows", "ice", "drill", "ladder", "lawn mowing", "projector", "pressure washer", "tent"],
 
+  // ---- DATABASE ----
+  // false = everything is saved in your Supabase database. With no database keys below, the site shows
+  // "not connected yet" instead of running. true = allow DEMO MODE (data kept only in each person's browser) for testing.
+  allowDemo: false,
+
   // ---- LIVE MODE: SUPABASE (recommended) ----
-  // null = DEMO MODE (data stays in each person's browser).
+  // null = not connected: the site says so and saves nothing (or runs in demo mode if allowDemo is true).
   // Paste your Supabase Project URL and anon (public) key here (README Part 2).
   // NEVER put the service_role / secret key here: it would bypass all security rules.
   supabase: null,

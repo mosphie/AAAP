@@ -68,7 +68,7 @@ export function rentalUnits(l, start, end) {
   return Math.max(1, Math.ceil(hours / (UNIT_HOURS[l.rateUnit] || 24) - 1e-9));
 }
 export function quote(l, units, method) {
-  const cr = Number(cfg.commissionRate ?? 0.1), sr = Number(cfg.serviceFeeRate ?? 0.05), min = Number(cfg.minServiceFeeCents || 0);
+  const cr = Number(cfg.commissionRate ?? 0.1), sr = Number(cfg.serviceFeeRate ?? 0), min = sr > 0 ? Number(cfg.minServiceFeeCents || 0) : 0;
   const subtotal = (l.price || 0) * units;
   const deliveryFee = method === "delivery" ? l.deliveryFee || 0 : 0;
   const sf = Math.round(subtotal * sr), serviceFee = sf < min ? min : sf;
@@ -111,11 +111,14 @@ export async function geocode(text) {
 }
 
 /* ---------------- ratings ---------------- */
-export function ratingFor(uid) {
-  const rs = S.reviews.filter((r) => r.revieweeId === uid);
-  if (!rs.length) return { avg: 0, count: 0 };
-  return { avg: rs.reduce((t, r) => t + (r.rating || 0), 0) / rs.length, count: rs.length };
-}
+// Seller rating: buyers' ratings of this person as a seller. (Ratings they got as a buyer are separate.)
+const avgOf = (rs, k) => (rs.length ? { avg: rs.reduce((t, r) => t + (r[k] || 0), 0) / rs.length, count: rs.length } : { avg: 0, count: 0 });
+export function ratingFor(uid) { return avgOf(S.reviews.filter((r) => r.revieweeId === uid && r.role !== "provider"), "rating"); }
+export function buyerRatingFor(uid) { return avgOf(S.reviews.filter((r) => r.revieweeId === uid && r.role === "provider"), "rating"); }
+export function itemRatingFor(listingId) { return avgOf(S.reviews.filter((r) => r.listingId === listingId && r.itemRating), "itemRating"); }
+export const RULES = { minReviews: 3, holdBelow: 2.5, holdDays: 30, banAfterHolds: 3, banWindowDays: 365, hideItemBelow: 2, ...(cfg.ratings || {}) };
+// A suspension is active if it has no end date (ban or admin suspension) or ends in the future.
+export const activeSuspension = (s) => !!s && (!s.until || s.until > Date.now());
 export const stars = (avg, count) => (count ? `<span class="stars" aria-label="${avg.toFixed(1)} out of 5">★ ${avg.toFixed(1)} <span class="muted">(${count})</span></span>` : `<span class="muted small">New</span>`);
 
 /* ---------------- availability ---------------- */
@@ -178,16 +181,43 @@ export function openModal(html) {
   $("#modalBody").innerHTML = html; $("#modal").classList.remove("hide"); document.body.style.overflow = "hidden"; $("#modalClose").focus();
 }
 export function closeModal() { $("#modal").classList.add("hide"); document.body.style.overflow = ""; if (S.onModalClose) { const f = S.onModalClose; S.onModalClose = null; f(); } }
-export async function compress(file, max = 800, q = 0.7) {
+// Photos: re-drawing on a canvas drops all hidden metadata (EXIF, including GPS location).
+// Listing photos also get a small "AAT · name" mark, which discourages copying.
+export async function compress(file, max = 800, q = 0.7, mark = "") {
   const url = URL.createObjectURL(file);
   try {
     const im = new Image(); await new Promise((r, j) => { im.onload = r; im.onerror = j; im.src = url; });
     const s = Math.min(1, max / Math.max(im.width, im.height)), c = document.createElement("canvas");
     c.width = Math.round(im.width * s); c.height = Math.round(im.height * s);
-    c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+    const g = c.getContext("2d");
+    g.drawImage(im, 0, 0, c.width, c.height);
+    if (mark) {
+      const fs = Math.max(12, Math.round(c.width / 34));
+      g.font = `600 ${fs}px Inter, system-ui, sans-serif`; g.textAlign = "right"; g.textBaseline = "bottom";
+      g.shadowColor = "rgba(0,0,0,0.55)"; g.shadowBlur = 4; g.fillStyle = "rgba(255,255,255,0.78)";
+      g.fillText(mark, c.width - fs * 0.6, c.height - fs * 0.5);
+    }
     return c.toDataURL("image/jpeg", q);
   } finally { URL.revokeObjectURL(url); }
 }
+// Perceptual fingerprint (dHash, 64 bits as 16 hex characters): near-identical photos give near-identical hashes,
+// even after resizing, re-compressing or adding a small watermark.
+export async function photoHash(src) {
+  const im = new Image(); await new Promise((r, j) => { im.onload = r; im.onerror = j; im.src = src; });
+  const c = document.createElement("canvas"); c.width = 9; c.height = 8;
+  const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(im, 0, 0, 9, 8);
+  const d = g.getImageData(0, 0, 9, 8).data, lum = (x, y) => { const i = (y * 9 + x) * 4; return d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114; };
+  let bits = "";
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) bits += lum(x, y) > lum(x + 1, y) ? "1" : "0";
+  let hex = ""; for (let i = 0; i < 64; i += 4) hex += parseInt(bits.slice(i, i + 4), 2).toString(16);
+  return hex;
+}
+export function hamming(a, b) {
+  if (!a || !b || a.length !== b.length) return 64;
+  let n = 0; for (let i = 0; i < a.length; i++) { let x = parseInt(a[i], 16) ^ parseInt(b[i], 16); while (x) { n += x & 1; x >>= 1; } }
+  return n;
+}
+export const PHOTO_MATCH = 6; // hashes this close (or closer) count as the same photo
 export const audit = (action, target, detail) => S.be.add("audit", { action, target, detail: detail || "", by: S.user.uid, byEmail: S.user.email, at: Date.now() }).catch(() => {});
 
 /* ---------------- login rule LOG-02: verified email before transacting ---------------- */
