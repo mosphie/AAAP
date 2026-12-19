@@ -34,7 +34,7 @@ window.AAT_CONFIG = {
   defaultLocation: { lat: -33.8688, lng: 151.2093, label: "Sydney NSW" },
 
   // Emails that can open the Admin dashboard. Must match isAdmin() in firestore.rules.
-  adminEmails: ["marzdaniel05@outlook.com"],
+  adminEmails: ["marzdaniel05@gmail.com"],
 
   // ---- Legal details shown in the Terms, Privacy Policy and other pages ----
   // Replace every [BRACKETED] value before launch, and have a lawyer review the pages.

@@ -1,5 +1,5 @@
 import { holdText } from "./profile.js";
-import { cfg, S, $, $$, esc, img, money, cents, go, toast, busy, compress, photoHash, hamming, PHOTO_MATCH, TYPES, CATS, CONDITIONS, AVAIL, geocode, locate, fuzz, pct, ensureVerified } from "./core.js";
+import { cfg, S, $, $$, esc, img, money, cents, go, toast, busy, compress, photoHash, hamming, PHOTO_MATCH, TYPES, CATS, CONDITIONS, AVAIL, geocode, locate, fuzz, pct, ensureVerified, myProfile } from "./core.js";
 
 let draft = [], gps = null;
 
@@ -8,8 +8,8 @@ export function renderList() {
   const l = S.editingId ? S.listings.find((x) => x.id === S.editingId && x.providerId === S.user.uid) : null;
   if (!l) S.editingId = null;
   draft = [...(l?.photos || [])]; gps = null;
-  const v = l || { type: S.listType || "", suburb: S.profile?.suburb, postcode: S.profile?.postcode, collection: true, availability: "now", online: true, quantity: 1, condition: "Good", rateUnit: "day", sealed: true };
-  const typeCards = Object.entries(TYPES).map(([k, t]) => `<label class="opt"><input type="radio" name="type" value="${k}" ${v.type === k ? "checked" : ""}><span><b>${t.label}</b><br><span class="muted small">${{ rent: "Let people hire something and give it back.", buy: "Sell a product or consumables, from marshmallows to furniture.", service: "Offer your time or skills." }[k]}</span></span></label>`).join("");
+  const v = l || { type: S.listType || "", suburb: myProfile().suburb, postcode: myProfile().postcode, collection: true, availability: "now", online: true, quantity: 1, condition: "Good", rateUnit: "day", sealed: true };
+  const typeCards = Object.entries(TYPES).map(([k, t]) => `<label class="opt"><input type="radio" name="type" value="${k}" ${v.type === k ? "checked" : ""}><span><b>${t.sellLabel || t.label}</b><br><span class="muted small">${{ rent: "Let people hire something and give it back.", buy: "Sell a product or consumables, from marshmallows to furniture.", service: "Offer your time or skills." }[k]}</span></span></label>`).join("");
   $("#view").innerHTML = `<section class="page"><h1>${l ? "Edit listing" : "+ List something"}</h1>
     <p class="muted">Takes about two minutes. Free to list: AAT keeps ${pct(cfg.commissionRate ?? 0.1)} when you earn.</p>
     <form class="form" id="lf" novalidate>

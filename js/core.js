@@ -10,9 +10,9 @@ export const S = {
 
 /* ---------------- catalogue ---------------- */
 export const TYPES = {
-  rent: { label: "Rent / Hire", short: "Hire", verb: "Request booking" },
-  buy: { label: "Buy / Sell", short: "Buy", verb: "Place order" },
-  service: { label: "Services", short: "Service", verb: "Request booking" },
+  rent: { label: "Hire", sellLabel: "Hire out an item", short: "Hire", verb: "Request booking" },
+  buy: { label: "Buy", sellLabel: "Sell an item", short: "Buy", verb: "Place order" },
+  service: { label: "Services", sellLabel: "Offer a service", short: "Service", verb: "Request booking" },
 };
 export const CATS = [
   { id: "groceries", name: "Groceries & food", consumable: true },
@@ -228,4 +228,71 @@ export async function ensureVerified(errEl) {
   const msg = `Please verify your email first. We sent a link to ${S.user.email}: open it, then try again. (Profile › Details can resend it.)`;
   if (errEl) errEl.textContent = msg; else toast(msg);
   return false;
+}
+
+/* ---------------- what other members see (profile privacy) ---------------- */
+// Hidden details are taken OFF the public profile and kept in your private (encrypted) details,
+// so the database itself never shows them to others.
+const PUBLIC_KEYS = ["name", "suburb", "postcode", "bio", "website", "isBusiness", "businessName", "createdAt", "credentials", "seller", "sellerSince"];
+export const HIDE_GROUPS = { area: ["suburb", "postcode"], bio: ["bio", "website"], business: ["businessName"], credentials: ["credentials"] };
+const groupOf = (k) => Object.keys(HIDE_GROUPS).find((g) => HIDE_GROUPS[g].includes(k));
+export const profilePrivacy = () => ({ visibility: "public", hide: {}, ...((S.priv && S.priv.profilePrivacy) || {}) });
+// My full profile, including the details I've hidden from others (for my own screens).
+export const myProfile = () => ({ ...((S.priv && S.priv.hiddenProfile) || {}), ...(S.profile || {}) });
+export async function publishProfile(patch = {}, privacy = profilePrivacy()) {
+  const all = { ...myProfile(), ...patch }, pub = {}, hid = {};
+  for (const k of PUBLIC_KEYS) {
+    if (all[k] === undefined || all[k] === "" || all[k] === null) continue;
+    const g = groupOf(k);
+    if (g && privacy.hide && privacy.hide[g]) hid[k] = all[k]; else pub[k] = all[k];
+  }
+  if (!pub.name) pub.name = all.name || "Member";
+  pub.visibility = privacy.visibility === "contacts" ? "contacts" : "public";
+  await S.be.set("profiles/" + S.user.uid, pub);
+  await S.be.set("private/" + S.user.uid, { hiddenProfile: hid, profilePrivacy: privacy }, true);
+  S.profile = pub; S.priv = { ...(S.priv || {}), hiddenProfile: hid, profilePrivacy: privacy };
+}
+
+/* ---------------- blocking ---------------- */
+// Blocking works both ways: no chats, orders, messages or contact sharing between you, and you
+// stop seeing their listings. The database enforces it, and nobody else can see who you blocked.
+export const isBlocked = (uid) => !!uid && ((S.priv && S.priv.blocked) || []).includes(uid);
+export async function setBlocked(uid, name, on) {
+  const pv = S.priv || {}, names = { ...(pv.blockedNames || {}) };
+  let list = (pv.blocked || []).filter((x) => x !== uid);
+  if (on) { list = [...list, uid]; names[uid] = String(name || "A member").slice(0, 40); } else delete names[uid];
+  await S.be.set("private/" + S.user.uid, { blocked: list, blockedNames: names }, true);
+  S.priv = { ...pv, blocked: list, blockedNames: names };
+}
+export async function blockPerson(uid, name) {
+  if (!uid || !S.user || uid === S.user.uid) return false;
+  if (!confirm(`Block ${name || "this person"}?\n\n• You won't see each other's chats or messages\n• No new orders between you\n• Any contact details shared between you are hidden\n• You won't see their listings\n\nThey aren't told. You can unblock any time in Profile › Settings.`)) return false;
+  try { await setBlocked(uid, name, true); toast("Blocked"); return true; } catch (x) { toast(x.message); return false; }
+}
+
+/* ---------------- buying / selling mode ---------------- */
+// One account can buy and sell. The switch only changes what the app shows first; it never limits what you can do.
+const modeKey = () => "aat.mode." + (S.user ? S.user.uid : "guest");
+export function getMode() {
+  if (S.user && S.profile && !isSeller()) { S.mode = "buyer"; S.modeFor = modeKey(); return S.mode; }
+  if (S.mode && S.modeFor === modeKey()) return S.mode;
+  S.modeFor = modeKey();
+  try { S.mode = localStorage.getItem(S.modeFor) === "seller" ? "seller" : "buyer"; } catch { S.mode = "buyer"; }
+  return S.mode;
+}
+export function setMode(m) {
+  S.mode = m === "seller" ? "seller" : "buyer";
+  S.modeFor = modeKey();
+  try { localStorage.setItem(S.modeFor, S.mode); } catch {}
+  S.activityRole = S.mode === "seller" ? "provider" : "consumer";
+}
+
+/* ---------------- seller account on / off ---------------- */
+// New members start as buyers. Turning the seller account on (with a short setup) unlocks Selling mode.
+// Older accounts that already have listings count as sellers.
+export function isSeller() {
+  if (!S.user || !S.profile) return false;
+  if (S.profile.seller === true) return true;
+  if (S.profile.seller === false) return false;
+  return S.listings.some((l) => l.providerId === S.user.uid);
 }

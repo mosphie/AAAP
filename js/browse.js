@@ -5,16 +5,18 @@ import {
   cfg, S, $, $$, esc, img, money, dtStr, dateStr, initial, go, toast, busy, openModal, closeModal,
   TYPES, CATS, catName, CONDITIONS, priceLabel, quote, rentalUnits, km, distLabel, saveLoc, locate, geocode,
   ratingFor, itemRatingFor, stars, isAvailNow, isAvailToday, availLabel, inStock, parseQuery, scoreListing, localInput, pct, ensureVerified,
-} from "./core.js";
+  blockPerson, getMode } from "./core.js";
 
 const PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z" fill="currentColor"/><circle cx="12" cy="10" r="2.6" fill="#fff"/></svg>';
-const TYPE_COLOR = { rent: "#1f56ff", buy: "#e04600", service: "#7b2ff7" };
-const CAT_COLORS = ["#e04600", "#1f56ff", "#7b2ff7", "#0b7a43", "#b4005a", "#14141a", "#9a5b00", "#00708a"];
+const TYPE_COLOR = { rent: "#1d4ed8", buy: "#0f766e", service: "#7e22ce" };
+const CAT_COLORS = ["#0f766e", "#1d4ed8", "#7e22ce", "#15803d", "#be185d", "#0f172a", "#a16207", "#0e7490"];
 let map = null, mapLayer = null;
 
 const blocked = () => new Set((S.priv && S.priv.blocked) || []);
 // Live mode: the database already hides listings of sellers on hold. Demo mode: S.held (see app.js).
-const active = () => { const b = blocked(), h = S.held || new Set(); return S.listings.filter((l) => l.status === "active" && inStock(l) && !b.has(l.providerId) && !h.has(l.providerId)); };
+// Buying mode shows only other members' items, hires and services (never your own listings).
+const active = () => { const b = blocked(), h = S.held || new Set(), me = S.user && getMode() === "buyer" ? S.user.uid : null;
+  return S.listings.filter((l) => l.status === "active" && inStock(l) && !b.has(l.providerId) && !h.has(l.providerId) && l.providerId !== me); };
 const here = () => S.loc || cfg.defaultLocation;
 
 /* ---------- shared pieces ---------- */
@@ -60,14 +62,16 @@ export function renderHome() {
       <p>Hire it, buy it or book someone to do it, from people near you. Collect it or get it delivered.</p>
       <form class="searchbar" id="homeSearch" role="search"><input id="hq" type="search" placeholder="Try “marshmallows near me” or “drill for tomorrow”" aria-label="Search AAT"><button class="btn primary">Search</button></form>
       ${locBar()}
+      <div class="pills" style="margin-top:10px"><button class="btn small" type="button" id="homeMap"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style="vertical-align:-3px"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zm0 2.2 6 2v11.6l-6-2V6.2z" fill="currentColor"/></svg> See what's near you on the map</button></div>
     </section>
     <div class="typecards">
-      <button class="typecard t-rent" data-type="rent"><b>Rent / Hire</b><span>Borrow tools, gear and gadgets for an hour, a day or a week.</span></button>
-      <button class="typecard t-buy" data-type="buy"><b>Buy / Sell</b><span>Groceries, essentials and things people no longer need.</span></button>
-      <button class="typecard t-service" data-type="service"><b>Services</b><span>Mowing, cleaning, moving, assembly and more.</span></button>
+      <button class="typecard t-rent" data-type="rent"><b>Hire</b><span>Borrow tools, gear and gadgets for an hour, a day or a week.</span></button>
+      <button class="typecard t-buy" data-type="buy"><b>Buy</b><span>Groceries, essentials and things people no longer need.</span></button>
+      <button class="typecard t-service" data-type="service"><b>Book a service</b><span>Mowing, cleaning, moving, assembly and more.</span></button>
     </div>
     <div id="homeRails"></div>`;
   $("#homeSearch").onsubmit = (e) => { e.preventDefault(); startSearch({ q: $("#hq").value }); };
+  $("#homeMap").onclick = () => startSearch({ view: "map" });
   $$(".typecard").forEach((b) => (b.onclick = () => startSearch({ type: b.dataset.type })));
   bindLocBar(() => renderHome());
   refreshResults(true);
@@ -80,7 +84,7 @@ export function startSearch(patch) {
 }
 function homeRails() {
   const all = active(), loc = S.loc;
-  if (!all.length) return `<div class="section"><div class="empty"><h3>No listings yet</h3><p class="muted">Be the first in your area. List something to hire, sell or a service you offer.</p><a class="btn primary" href="#list">+ List something</a></div></div>`;
+  if (!all.length) return `<div class="section"><div class="empty"><h3>No listings yet</h3><p class="muted">Be the first in your area. List something to hire, sell or a service you offer.</p>${S.user && getMode() === "buyer" ? "" : `<a class="btn primary" href="#list">+ List something</a>`}</div></div>`;
   const near = (l) => !S.search.radius || !loc || (km(loc, l) ?? 0) <= S.search.radius;
   const pool = all.filter(near);
   const nowList = pool.filter(isAvailNow).sort((a, b) => (km(loc, a) ?? 0) - (km(loc, b) ?? 0)).slice(0, 12);
@@ -150,6 +154,45 @@ export function renderSearch() {
   refreshResults(false);
 }
 
+// "Similar items": listings close to what you searched for (same category, similar words, near spellings).
+function editDist1(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, diff = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++diff > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return diff + (a.length - i) + (b.length - j) <= 1;
+}
+function similarResults(rows, p) {
+  if (!p.words.length && S.search.cat === "all") return [];
+  const shown = new Set(rows.map((r) => r.id)), cats = new Set(rows.slice(0, 6).map((r) => r.category));
+  if (S.search.cat !== "all") cats.add(S.search.cat);
+  for (const w of p.words) for (const c of CATS) if (catName(c.id).toLowerCase().includes(w)) cats.add(c.id);
+  const out = [];
+  for (const l of active()) {
+    if (shown.has(l.id)) continue;
+    const titleWords = (l.title + " " + (l.description || "")).toLowerCase().split(/[^a-z0-9]+/).filter((x) => x.length > 2);
+    let s = cats.has(l.category) ? 4 : 0;
+    for (const w of p.words) {
+      if (w.length < 3) continue;
+      if (titleWords.some((t) => t.startsWith(w.slice(0, 4)) || w.startsWith(t.slice(0, 4)))) s += 3;
+      else if (w.length >= 4 && titleWords.some((t) => editDist1(t, w))) s += 3;
+    }
+    if (S.search.type !== "all" && l.type === S.search.type) s += 1;
+    if (s < 3) continue;
+    const d = km(S.loc, l);
+    if (S.loc && S.search.radius && d != null && d > S.search.radius * 2) continue;
+    out.push({ ...l, _score: s + (d != null ? 3 / (1 + d) : 0), _dist: d });
+  }
+  return out.sort((a, b) => b._score - a._score).slice(0, 8);
+}
+function recentSearches(add) {
+  let list = []; try { list = JSON.parse(localStorage.getItem("aat.recent") || "[]"); } catch {}
+  if (add) { list = [add, ...list.filter((x) => x.toLowerCase() !== add.toLowerCase())].slice(0, 6); try { localStorage.setItem("aat.recent", JSON.stringify(list)); } catch {} }
+  return list;
+}
 function results() {
   const f = S.search, p = parseQuery(f.q), loc = S.loc;
   const min = f.min ? Math.round(+f.min * 100) : null, max = f.max ? Math.round(+f.max * 100) : null;
@@ -189,10 +232,20 @@ export function refreshResults(home) {
   if (S.logSearch) { S.logSearch = false; S.be.add("searches", { q: S.search.q.slice(0, 120), results: rows.length, type: S.search.type, at: Date.now(), uid: S.user && S.priv?.analytics ? S.user.uid : null }).catch(() => {}); }
   if (S.search.view === "map") return drawMap(box, rows);
   if (map) { map.remove(); map = null; }
-  box.innerHTML = rows.length ? `<div class="grid">${rows.map(card).join("")}</div>`
-    : `<div class="empty"><h3>Nothing nearby matches yet</h3><p class="muted">Try a wider distance or fewer filters. If you have this, you could be the first to list it.</p><div class="pills" style="justify-content:center">
+  const q = (S.search.q || "").trim(); if (q) recentSearches(q);
+  const sim = similarResults(rows, p);
+  const relCats = [...new Set([...rows, ...sim].map((l) => l.category))].filter((c) => c !== S.search.cat).slice(0, 5);
+  const related = [...relCats.map((c) => `<button class="chip" type="button" data-rcat="${esc(c)}">${esc(catName(c))}</button>`),
+    ...recentSearches().filter((x) => x.toLowerCase() !== q.toLowerCase()).slice(0, 4).map((x) => `<button class="chip" type="button" data-rq="${esc(x)}">↺ ${esc(x)}</button>`)];
+  const extra = (sim.length ? `<div class="simbox"><h2>${rows.length ? "Similar items you might like" : "Close matches nearby"}</h2><p class="muted small" style="margin:-6px 0 10px">Same kind of thing or similar words to “${esc(q || catName(S.search.cat))}”.</p><div class="grid">${sim.map(card).join("")}</div></div>` : "")
+    + (related.length ? `<div class="related"><b class="small">Related searches</b><div class="chips">${related.join("")}</div></div>` : "");
+  box.innerHTML = rows.length ? `<div class="grid">${rows.map(card).join("")}</div>${extra}`
+    : (sim.length ? `<div class="empty" style="padding:16px"><h3 style="margin:0">No exact matches</h3><p class="muted" style="margin:4px 0 0">Here are similar things instead.</p></div>${extra}` : "") +
+    `<div class="empty ${sim.length ? "hide" : ""}"><h3>Nothing nearby matches yet</h3><p class="muted">Try a wider distance or fewer filters. If you have this, you could be the first to list it.</p><div class="pills" style="justify-content:center">
        <button class="btn" id="wider">Search any distance</button><a class="btn primary" href="#list">+ List something</a></div></div>`;
   bindCards(box);
+  box.querySelectorAll("[data-rcat]").forEach((b) => (b.onclick = () => startSearch({ q: "", cat: b.dataset.rcat })));
+  box.querySelectorAll("[data-rq]").forEach((b) => (b.onclick = () => startSearch({ q: b.dataset.rq })));
   const w = $("#wider"); if (w) w.onclick = () => { S.search.radius = 0; Object.assign(S.search, { when: "any", cat: "all", min: "", max: "", rating: 0, condition: "any" }); renderSearch(); };
 }
 
@@ -208,6 +261,27 @@ function loadLeaflet() {
     js.onload = res; js.onerror = () => { leafletLoading = null; rej(new Error("map failed")); }; document.head.appendChild(js);
   });
   return leafletLoading;
+}
+// Small map on a listing: a shaded circle around the approximate area, no exact pin.
+function drawItemMap(box, l) {
+  if (!box) return;
+  if (!mapAllowed()) {
+    box.innerHTML = `<div class="mapask"><button class="btn small" type="button" id="itemMapYes">Show area on map</button>
+      <span class="hint">Loads OpenStreetMap, which sees your IP address like any website. <label class="tick" style="display:inline-flex"><input type="checkbox" id="itemMapRemember"> Remember</label></span></div>`;
+    $("#itemMapYes").onclick = () => { S.mapOkOnce = true; if ($("#itemMapRemember").checked) { try { localStorage.setItem("aat.mapOk", "1"); } catch {} } drawItemMap(box, l); };
+    return;
+  }
+  box.innerHTML = `<div class="itemmap" role="img" aria-label="Map of the approximate area around ${esc(l.suburb || "the item")}"><p class="muted small" style="padding:10px">Loading map…</p></div>`;
+  loadLeaflet().then(() => {
+    const el = box.querySelector(".itemmap"); if (!el || !document.body.contains(el)) return;
+    el.innerHTML = "";
+    const m = L.map(el, { zoomControl: false, attributionControl: true, scrollWheelZoom: false, dragging: !matchMedia("(pointer:coarse)").matches }).setView([l.lat, l.lng], 13);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 15, referrerPolicy: "strict-origin-when-cross-origin", attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>' }).addTo(m);
+    L.circle([l.lat, l.lng], { radius: 900, color: TYPE_COLOR[l.type] || "#0f766e", weight: 2, fillOpacity: 0.15 }).addTo(m).bindTooltip(l.suburb || "Approximate area");
+    if (S.loc) L.circleMarker([S.loc.lat, S.loc.lng], { radius: 7, color: "#fff", weight: 3, fillColor: "#0f172a", fillOpacity: 1 }).addTo(m).bindTooltip("You");
+    if (S.loc) { try { m.fitBounds(L.latLngBounds([[l.lat, l.lng], [S.loc.lat, S.loc.lng]]).pad(0.25), { maxZoom: 14 }); } catch {} }
+    setTimeout(() => m.invalidateSize(), 150);
+  }).catch(() => { box.innerHTML = `<p class="muted small">The map couldn't load. Check your internet connection.</p>`; });
 }
 function drawMap(box, rows) {
   if (!mapAllowed()) {
@@ -232,11 +306,11 @@ function drawMap(box, rows) {
   }
   if (mapLayer) mapLayer.remove();
   mapLayer = L.layerGroup().addTo(map);
-  if (S.loc) L.circleMarker([S.loc.lat, S.loc.lng], { radius: 8, color: "#fff", weight: 3, fillColor: "#14141a", fillOpacity: 1 }).addTo(mapLayer).bindTooltip("You");
-  if (S.loc && S.search.radius) L.circle([S.loc.lat, S.loc.lng], { radius: S.search.radius * 1000, color: "#ff4f00", weight: 1, fillOpacity: 0.04 }).addTo(mapLayer);
+  if (S.loc) L.circleMarker([S.loc.lat, S.loc.lng], { radius: 8, color: "#fff", weight: 3, fillColor: "#0f172a", fillOpacity: 1 }).addTo(mapLayer).bindTooltip("You");
+  if (S.loc && S.search.radius) L.circle([S.loc.lat, S.loc.lng], { radius: S.search.radius * 1000, color: "#0f766e", weight: 1, fillOpacity: 0.05 }).addTo(mapLayer);
   for (const l of rows) {
     if (l.lat == null) continue;
-    const m = L.circleMarker([l.lat, l.lng], { radius: 10, color: "#fff", weight: 2, fillColor: TYPE_COLOR[l.type] || "#14141a", fillOpacity: 0.95 }).addTo(mapLayer);
+    const m = L.circleMarker([l.lat, l.lng], { radius: 10, color: "#fff", weight: 2, fillColor: TYPE_COLOR[l.type] || "#0f172a", fillOpacity: 0.95 }).addTo(mapLayer);
     const el = document.createElement("div");
     const t = document.createElement("b"); t.textContent = l.title; el.append(t, document.createElement("br"));
     const pr = document.createElement("span"); pr.innerHTML = priceLabel(l); el.append(pr, document.createElement("br"));
@@ -281,7 +355,8 @@ export async function openItem(id) {
       <div class="meta"><span>${isAvailNow(l) ? `<span class="now" style="position:static;display:inline-flex">Now</span> ` : ""}${esc(availLabel(l))}</span><span>${esc(l.suburb)} ${esc(l.postcode || "")}</span>${d != null ? `<span>${distLabel(d)} away</span>` : ""}</div>
       ${l.description ? `<p style="margin:0;white-space:pre-wrap">${esc(l.description)}</p>` : ""}
       <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
-      <div class="who"><span class="avatar">${initial(prov?.name || l.providerName)}</span><div><b>${esc(prov?.name || l.providerName || "Provider")}</b><div class="small"><span class="muted">Seller</span> ${stars(r.avg, r.count)} <span class="muted">· ${esc(prov?.suburb || "")}</span></div>${badgesHtml(prov, { sales: S.reviews.filter((x) => x.revieweeId === l.providerId && x.role === "consumer").length })}</div></div>
+      ${l.lat != null ? `<div><b class="small">Where it is</b> <span class="muted small">(approximate area, never the exact address)</span><div id="itemMap"></div></div>` : ""}
+      <div class="who"><span class="avatar">${initial(prov?.name || l.providerName)}</span><div><b>${esc(prov?.name || l.providerName || "Provider")}</b><div class="small"><span class="muted">Seller</span> ${stars(r.avg, r.count)} ${prov?.suburb ? `<span class="muted">· ${esc(prov.suburb)}</span>` : ""}</div>${!prov && !mine ? `<div class="small muted">This member keeps their profile private. Their ratings are still shown.</div>` : ""}${badgesHtml(prov, { sales: S.reviews.filter((x) => x.revieweeId === l.providerId && x.role === "consumer").length })}</div></div>
       <p class="small muted" style="margin:0">AAT is the meeting place only: the deal, returns and refunds are between you and the ${l.type === "service" ? "provider" : "seller"}. Check their badges and reviews, pay through AAT, and keep messages in AAT.</p>
       ${revs.length ? `<div class="small">${revs.map((x) => `<p style="margin:4px 0"><span class="badge ok" style="font-size:11px;padding:1px 7px">✓ Verified purchase</span> <span class="stars" aria-label="Seller ${x.rating} of 5">${"★".repeat(x.rating)}${"☆".repeat(5 - x.rating)}</span>${x.itemRating ? ` <span class="muted small">item ${x.itemRating}/5</span>` : ""} ${esc(x.text || "")}</p>`).join("")}</div>` : ""}
       <div id="askRow"></div>
@@ -289,12 +364,10 @@ export async function openItem(id) {
       ${!mine ? `<div class="pills"><button class="btn ghost small" id="report" type="button">Report this listing</button>${S.user ? `<button class="btn ghost small" id="block" type="button">Block this person</button>` : ""}</div>` : ""}
     </div></div>`);
   $$(".protect img").forEach((im) => { im.oncontextmenu = (e) => e.preventDefault(); });
+  drawItemMap($("#itemMap"), l);
   const rep = $("#report"); if (rep) rep.onclick = () => reportForm(l);
   const blk = $("#block"); if (blk) blk.onclick = async () => {
-    if (!confirm(`Block ${l.providerName || "this person"}? You won't see their listings, and they can't get orders from you. Undo any time in Profile › Settings.`)) return;
-    const list = [...new Set([...((S.priv && S.priv.blocked) || []), l.providerId])];
-    try { await S.be.set("private/" + S.user.uid, { blocked: list }, true); S.priv = { ...(S.priv || {}), blocked: list }; closeModal(); toast("Blocked. Their listings are hidden."); refreshResults(location.hash.startsWith("#search") ? false : true); }
-    catch (x) { toast(x.message); }
+    if (await blockPerson(l.providerId, l.providerName)) { closeModal(); refreshResults(location.hash.startsWith("#search") ? false : true); }
   };
   const act = $("#act");
   if (mine) {

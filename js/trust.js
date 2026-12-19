@@ -1,7 +1,7 @@
 // Seller details: published by the seller, checked by buyers. AAT does NOT verify them (AAT is only
 // the platform). We show them clearly labelled, with a link to the free official ABN register, and
 // check only that an ABN number is well-formed.
-import { S, $, esc, dateStr, toast, busy } from "./core.js";
+import { S, $, esc, dateStr, toast, busy, myProfile, publishProfile, profilePrivacy } from "./core.js";
 
 // ABN checksum (Australian Business Register rule). Format only: it doesn't prove the business exists.
 export function abnValid(v) {
@@ -28,7 +28,7 @@ export function badgesHtml(profile, opts = {}) {
 
 // The seller's form (Profile › Details): what to publish.
 export function trustSectionHtml() {
-  const c = (S.profile && S.profile.credentials) || {};
+  const c = myProfile().credentials || {};
   return `<fieldset><legend>Show buyers you're legit (optional)</legend>
     <p class="small" style="margin:0">Publish details buyers can check for themselves. They appear on your profile and listings. AAT doesn't check them: buyers do, using the official registers. Only publish details that are yours and current. False details break the Terms.</p>
     <form class="form" id="credForm" style="margin-top:8px">
@@ -52,7 +52,7 @@ export function bindTrustSection() {
     if (cred.licenceNumber && !cred.licenceType) return (err.textContent = "Add the licence type too.");
     Object.keys(cred).forEach((k) => { if (cred[k] === "") delete cred[k]; });
     busy(b, true, "Saving…");
-    try { await S.be.set("profiles/" + S.user.uid, { credentials: cred }, true); S.profile = { ...S.profile, credentials: cred }; toast("Published on your profile"); }
+    try { await publishProfile({ credentials: cred }); toast(profilePrivacy().hide.credentials ? "Saved (hidden from others: see Settings › What others see)" : "Published on your profile"); }
     catch (x) { err.textContent = x.message; }
     busy(b, false);
   };

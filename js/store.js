@@ -55,6 +55,11 @@ export function createLocalStore() {
     async logoutEverywhere() { return api.logout(); },
     // Monitoring in demo mode: kept in this browser only.
     logMetric(kind, value, label) { (window.__aatMetrics = window.__aatMetrics || []).push({ kind, value, label, at: Date.now() }); },
+    async adminWatch() {
+      const m = window.__aatMetrics || [], since = (ms) => m.filter((x) => Date.now() - x.at < ms);
+      return { demo: true, at: new Date().toISOString(), live: { visits_15m: since(9e5).filter((x) => x.kind === "load").length, visits_1h: since(36e5).filter((x) => x.kind === "load").length,
+        errors_1h: since(36e5).filter((x) => x.kind === "error").length, signins_1h: null, signups_today: null, chats_today: Object.keys(docs()).filter((k) => k.startsWith("enquiries/")).length, messages_1h: null, security_24h: 0 }, signals: [], locked: [], feed: [] };
+    },
     async securityReport() {
       const m = window.__aatMetrics || [], loads = m.filter((x) => x.kind === "load");
       return { demo: true, generated_at: new Date().toISOString(), status: "warning",
@@ -104,14 +109,16 @@ export function createLocalStore() {
         return { email: true, mobile: String(pv.phone || "").replace(/\D/g, "").length >= 8, age: !!pv.ageVerified, terms: ok("terms") && ok("privacy") && ok("community"), active: !(sus && (!sus.until || sus.until > Date.now())) };
       };
       const legit = (c) => Object.values(c).every(Boolean);
-      const mine = checks(u.uid), theirs = checks(other), both = legit(mine) && legit(theirs);
+      const blk = ((all["private/" + u.uid] || {}).blocked || []).includes(other) || ((all["private/" + other] || {}).blocked || []).includes(u.uid);
+      const mine = checks(u.uid), theirs = checks(other), both = legit(mine) && legit(theirs) && !blk;
       const myS = all["shares/" + thread + "|" + u.uid], thS = all["shares/" + thread + "|" + other];
-      return { myChecks: mine, theirChecks: theirs, bothLegit: both, iShared: myS ? myS.fields : [], theyShared: both && thS ? thS.snap : null, theyOffered: thS ? thS.fields : [] };
+      return { blocked: blk, myChecks: mine, theirChecks: theirs, bothLegit: both, iShared: myS ? myS.fields : [], theyShared: both && thS ? thS.snap : null, theyOffered: thS ? thS.fields : [] };
     },
     async shareContact(thread, fields) {
       const c = await api.threadContacts(thread), u = me();
       if (!Object.values(c.myChecks).every(Boolean)) throw new Error("Finish your checks first: confirm your email, add your mobile, and accept the current terms.");
       if (!Object.values(c.theirChecks).every(Boolean)) throw new Error("The other person hasn't passed AAT's checks yet, so details can't be swapped.");
+      if (c.blocked) throw new Error("Details can't be shared because one of you has blocked the other.");
       const pv = docs()["private/" + u.uid] || {}, snap = {};
       for (const f of fields) snap[f] = f === "phone" ? pv.phone : f === "email" ? u.email : (pv.addresses || [])[0] || "";
       await api.set("shares/" + thread + "|" + u.uid, { fields, snap, at: Date.now() }); return snap;
@@ -403,6 +410,7 @@ export async function createSupabaseStore(config) {
     logMetric(kind, value, label) { sb.rpc("log_client_metric", { p: { kind, value, label } }).then(() => {}, () => {}); },
     async securityReport() { return ok(await sb.rpc("security_report")); },
     async runSecurityScan() { return ok(await sb.rpc("run_security_scan")); },
+    async adminWatch() { return ok(await sb.rpc("admin_watch")); },
     async lockdownLevel() { const { data, error } = await sb.rpc("lockdown_level"); return error ? "off" : data; },
     // Contact sharing: only between two checked members, only the fields each chooses.
     async threadContacts(thread) { return ok(await sb.rpc("thread_contacts", { p_thread: thread })); },

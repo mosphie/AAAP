@@ -1,7 +1,8 @@
-import { cfg, S, $, $$, esc, img, money, dateStr, initial, go, toast, busy, TYPES, priceLabel, ratingFor, buyerRatingFor, stars, availLabel, pct } from "./core.js";
+import { cfg, S, $, $$, esc, img, money, dateStr, initial, go, toast, busy, TYPES, priceLabel, ratingFor, buyerRatingFor, stars, availLabel, pct, myProfile, publishProfile, profilePrivacy, setBlocked, isSeller } from "./core.js";
 import { statusPill } from "./activity.js";
 import { AGREEMENTS, legalInfo } from "./legal.js";
 import { trustSectionHtml, bindTrustSection, badgesHtml } from "./trust.js";
+import { sellerSetup, sellerOff } from "./sell.js";
 import { passwordProblem, loginWait, loginFailed, loginOk, waitText, mountCaptcha, securitySettingsHtml, bindSecuritySettings } from "./security.js";
 
 let tab = "details";
@@ -227,14 +228,15 @@ export function holdText() {
 
 /* ---------------- profile ---------------- */
 export function renderProfile() {
+  if (S.mode !== "seller" && (tab === "listings" || tab === "earnings")) tab = "details";
   const r = ratingFor(S.user.uid), rb = buyerRatingFor(S.user.uid);
   $("#view").innerHTML = `<section class="page">
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:-8px"><a class="btn small" href="#dashboard">My dashboard</a><button class="btn small" type="button" id="topLogout">Log out</button></div>
     <div class="who" style="background:none;padding:0;margin-bottom:6px"><span class="avatar" style="width:64px;height:64px;font-size:26px">${initial(S.profile.name)}</span>
-      <div><h1 style="margin:0">${esc(S.profile.name)}</h1><div class="meta"><span class="muted">As seller</span>${stars(r.avg, r.count)}<span class="muted">As buyer</span>${stars(rb.avg, rb.count)}<span>${esc(S.profile.suburb)}</span>${S.profile.isBusiness ? `<span class="pill">Business${S.profile.businessName ? ": " + esc(S.profile.businessName) : ""}</span>` : ""}<span>Member since ${esc(dateStr(S.profile.createdAt))}</span></div></div></div>
+      <div><h1 style="margin:0">${esc(S.profile.name)}</h1><div class="meta"><span class="muted">As seller</span>${stars(r.avg, r.count)}<span class="muted">As buyer</span>${stars(rb.avg, rb.count)}<span>${esc(myProfile().suburb || "")}</span>${S.profile.isBusiness ? `<span class="pill">Business${S.profile.businessName ? ": " + esc(S.profile.businessName) : ""}</span>` : ""}<span>Member since ${esc(dateStr(S.profile.createdAt))}</span></div></div></div>
     ${badgesHtml(S.profile, { since: false })}
     ${S.suspended ? `<p class="err">${esc(holdText())}</p>` : ""}
-    <div class="tabs" role="tablist" id="ptabs">${[["details", "Details"], ["listings", "My listings"], ["earnings", "Earnings"], ["history", "History"], ["reviews", "Reviews"], ["settings", "Settings"]]
+    <div class="tabs" role="tablist" id="ptabs">${[["details", "Details"], ...(S.mode === "seller" ? [["listings", "My listings"], ["earnings", "Earnings"]] : []), ["history", "History"], ["reviews", "Reviews"], ["settings", "Settings"]]
       .map(([k, t]) => `<button class="tab" role="tab" data-t="${k}" aria-selected="${tab === k}">${t}</button>`).join("")}</div>
     <div id="ptab"></div></section>`;
   $("#topLogout").onclick = async () => { await S.be.logout(); toast("Logged out"); go("home"); };
@@ -249,7 +251,7 @@ function drawTab() {
   if (tab === "details") {
     const v = S.user.verified;
     box.innerHTML = `<div class="row2" style="align-items:start;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
-      <form class="form" id="pf">${detailFields(S.profile, S.priv || {})}<div class="err" id="pErr"></div><button class="btn primary" type="submit">Save details</button></form>
+      <form class="form" id="pf">${detailFields(myProfile(), S.priv || {})}<div class="err" id="pErr"></div><button class="btn primary" type="submit">Save details</button></form>
       <div class="form">
         <fieldset><legend>Verification</legend>
           <div class="facts" style="display:grid"><span>${v ? "✓ Email verified" : "Email not verified yet"}</span>
@@ -275,7 +277,7 @@ function drawTab() {
       e.preventDefault(); const b = e.target.querySelector("[type=submit]"), { pub, priv } = readDetails();
       if (!pub.name || !pub.suburb) return ($("#pErr").textContent = "Please add a display name and suburb.");
       busy(b, true);
-      try { await S.be.set("profiles/" + uid, pub, true); await S.be.set("private/" + uid, priv, true); S.profile = { ...S.profile, ...pub }; S.priv = { ...(S.priv || {}), ...priv }; toast("Details saved"); }
+      try { await S.be.set("private/" + uid, priv, true); S.priv = { ...(S.priv || {}), ...priv }; await publishProfile(pub); toast("Details saved"); }
       catch (x) { $("#pErr").textContent = x.message; }
       busy(b, false);
     };
@@ -333,6 +335,18 @@ function drawTab() {
         <p class="hint">AAT never records your screen or keystrokes and uses no advertising trackers. <a href="#privacy">Privacy Policy</a> · <a href="#cookies">Storage and tracking</a></p>
         <div class="pills"><button class="btn" id="export">Download my data</button><button class="btn danger" id="delete">Delete my account</button></div>
         <div id="privMsg" class="hint"></div></fieldset>
+      <fieldset id="sellF"><legend>Seller account</legend>
+        <label class="switch"><input type="checkbox" role="switch" id="sellerSw" ${isSeller() ? "checked" : ""}><span class="slider" aria-hidden="true"></span>
+          <span><b>${isSeller() ? "On: you can sell, hire out and offer services" : "Off: you're buying only"}</b><br><span class="muted small">${isSeller() ? "Switching off pauses your listings. Your ratings and history are kept." : "Switch on to set up your seller profile and start listing."}</span></span></label>
+        ${isSeller() ? `<button class="btn small" type="button" id="sellerEdit">Update seller profile</button>` : ""}</fieldset>
+      <fieldset id="seeF"><legend>What other members see</legend>
+        <p class="small" style="margin:0">Your display name always shows on your listings, reviews and chats. It can be a first name or nickname. Hidden details are taken off your public profile and kept private.</p>
+        <label class="opt"><input type="radio" name="vis" value="public" ${profilePrivacy().visibility !== "contacts" ? "checked" : ""}><span><b>Everyone can see my profile</b></span></label>
+        <label class="opt"><input type="radio" name="vis" value="contacts" ${profilePrivacy().visibility === "contacts" ? "checked" : ""}><span><b>Only people I'm chatting or dealing with</b><br><span class="muted small">Others see only your display name and ratings on your listings.</span></span></label>
+        <div class="small" style="margin-top:6px"><b>Show on my profile:</b></div>
+        ${[["area", "Suburb and postcode"], ["bio", "About me and website"], ["business", "Business name"], ["credentials", "Seller details (ABN, licence, insurance)"]].map(([k, t]) => `<label class="opt small"><input type="checkbox" data-show="${k}" ${profilePrivacy().hide[k] ? "" : "checked"}><span>${t}</span></label>`).join("")}
+        <p class="hint">Listings still show a suburb so buyers know roughly where an item is. Your street address is never public. Ratings and reviews always stay visible so members can trust each other.</p>
+        <button class="btn small" type="button" id="seeSave">Save</button></fieldset>
       <fieldset><legend>Contact sharing</legend>
         <p class="small" style="margin:0">In chats and orders, contact details can only be swapped when you and the other person have both passed AAT's checks (email confirmed, mobile added, 18+, terms accepted, not on hold). You choose what to share each time. These are ticked by default:</p>
         <div class="pills" id="sharePrefs">${[["phone", "Mobile"], ["email", "Email"], ["address", "Address"]].map(([k, t]) => `<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" value="${k}" ${((p.sharePrefs || ["phone"]).includes(k)) ? "checked" : ""}>${t}</label>`).join("")}</div></fieldset>
@@ -344,7 +358,8 @@ function drawTab() {
     $("#consentList").innerHTML = cs.length ? cs.slice(0, 12).map((c) => `<div>${c.accepted ? "✓" : "✗"} ${esc(c.doc)} · version ${esc(c.version)} · ${esc(dateStr(c.at))} <span class="muted">(${esc(c.method)})</span></div>`).join("") : `<span class="muted">No records yet.</span>`;
     const drawBlocked = () => {
       const bl = (S.priv && S.priv.blocked) || [];
-      $("#blockedList").innerHTML = bl.length ? bl.map((id) => { const l = S.listings.find((x) => x.providerId === id); return `<div class="pills" style="justify-content:space-between;align-items:center"><span>${esc(l ? l.providerName : "A member")}</span><button class="btn small" data-unblock="${esc(id)}">Unblock</button></div>`; }).join("") : `<span class="muted">Nobody blocked. Use "Block this person" on a listing.</span>`;
+      const nm = (S.priv && S.priv.blockedNames) || {};
+      $("#blockedList").innerHTML = bl.length ? bl.map((id) => { const l = S.listings.find((x) => x.providerId === id); return `<div class="pills" style="justify-content:space-between;align-items:center"><span>${esc(nm[id] || (l ? l.providerName : "A member"))}</span><button class="btn small" data-unblock="${esc(id)}">Unblock</button></div>`; }).join("") : `<span class="muted">Nobody blocked. You can block someone from a listing, a chat or an order.</span>`;
     };
     drawBlocked();
     $("#sharePrefs").onchange = async () => {
@@ -353,14 +368,25 @@ function drawTab() {
     };
     $("#blockedList").onclick = async (e) => {
       const b = e.target.closest("[data-unblock]"); if (!b) return;
-      const list = ((S.priv && S.priv.blocked) || []).filter((x) => x !== b.dataset.unblock);
-      await S.be.set("private/" + uid, { blocked: list }, true); S.priv = { ...(S.priv || {}), blocked: list }; drawBlocked(); toast("Unblocked");
+      try { await setBlocked(b.dataset.unblock, "", false); drawBlocked(); toast("Unblocked"); } catch (x) { toast(x.message); }
     };
     const toggle = (id, key, doc) => ($(id).onchange = async (e) => {
       const on = e.target.checked;
       try { await S.be.set("private/" + uid, { [key]: on }, true); S.priv = { ...(S.priv || {}), [key]: on }; await saveConsents(consentRows(uid, [[doc, on]], "settings")); toast(on ? "Turned on" : "Turned off"); }
       catch (x) { toast(x.message); e.target.checked = !on; }
     });
+    $("#sellerSw").onchange = async (e) => {
+      if (e.target.checked) { e.target.checked = false; sellerSetup("sell"); }
+      else { const done = await sellerOff(); if (!done) e.target.checked = true; else window.dispatchEvent(new Event("aat:route")); }
+    };
+    const se = $("#sellerEdit"); if (se) se.onclick = () => sellerSetup("profile");
+    $("#seeSave").onclick = async (e) => {
+      const hide = {}; $$("#seeF [data-show]").forEach((x) => { if (!x.checked) hide[x.dataset.show] = true; });
+      const pp = { visibility: ($("#seeF input[name=vis]:checked") || {}).value === "contacts" ? "contacts" : "public", hide };
+      busy(e.target, true);
+      try { await publishProfile({}, pp); toast("Saved: your public profile is updated"); } catch (x) { toast(x.message); }
+      busy(e.target, false);
+    };
     toggle("#cMarketing", "marketing", "marketing"); toggle("#cAnalytics", "analytics", "analytics");
     $("#export").onclick = exportMyData;
     $("#delete").onclick = deleteMyAccount;
