@@ -1,5 +1,5 @@
 import { chatsListHtml, openEnquiry, drawContactPanel } from "./chat.js";
-import { cfg, S, $, $$, esc, img, money, dtStr, dateStr, initial, toast, busy, openModal, closeModal, compress, TYPES, pct, ensureVerified, RULES, activeSuspension } from "./core.js";
+import { cfg, S, $, $$, esc, img, money, dtStr, dateStr, initial, toast, busy, openModal, closeModal, compress, TYPES, pct, ensureVerified, RULES, activeSuspension, isBlocked, blockPerson } from "./core.js";
 
 const LABEL = { requested: "Requested", accepted: "Accepted", handedover: "With renter", completed: "Completed", declined: "Declined", cancelled: "Cancelled", refunded: "Refunded" };
 const OPEN = ["requested", "accepted", "handedover"];
@@ -13,7 +13,7 @@ export const statusPill = (o) => `<span class="st ${esc(o.status)}">${LABEL[o.st
 const thumb = (o) => { const l = S.listings.find((x) => x.id === o.listingId); const p = img(l?.photos?.[0]); return p ? `<img src="${esc(p)}" alt="">` : initial(o.listingTitle); };
 
 export function renderActivity() {
-  $("#view").innerHTML = `<section class="page"><h1>Activity</h1>
+  $("#view").innerHTML = `<section class="page"><h1>${S.mode === "seller" ? "Orders for my shop" : "My orders"}</h1>
     <div class="bar"><span class="seg" id="roleSeg"><button data-r="consumer" aria-pressed="${S.activityRole === "consumer"}">Buying &amp; booking</button><button data-r="provider" aria-pressed="${S.activityRole === "provider"}">Providing</button><button data-r="chats" aria-pressed="${S.activityRole === "chats"}">Chats${(S.enquiries || []).length ? ` (${S.enquiries.length})` : ""}</button></span></div>
     <div class="chips" id="fChips">${[["all", "All"], ["action", "Needs action"], ["open", "In progress"], ["completed", "Completed"], ["closed", "Cancelled"]].map(([k, t]) => `<button class="chip" data-f="${k}" aria-pressed="${filter === k}">${t}</button>`).join("")}</div>
     <div id="actList"></div></section>`;
@@ -48,10 +48,14 @@ export function openOrder(id) {
   const o = S.orders.find((x) => x.id === id);
   if (!o) { if (S.orders.length) toast("Couldn't find that order."); return; }
   openId = id;
+  const otherId = role(o) === "provider" ? o.consumerId : o.providerId, otherName = role(o) === "provider" ? o.consumerName : o.providerName;
   openModal(`<div class="info"><div id="odTop"></div>
     <div id="ordContact"></div>
     <h3 style="margin:8px 0 0">Messages</h3><div class="chat" id="chat"><p class="muted small">No messages yet. Say hi and arrange the details.</p></div>
-    <form class="chatform" id="chatForm"><input id="chatText" maxlength="1000" placeholder="Write a message" aria-label="Message"><button class="btn dark">Send</button></form></div>`);
+    ${isBlocked(otherId) ? `<p class="hint">You've blocked ${esc(otherName)}, so messages are off. Unblock in Profile › Settings.</p>`
+      : `<form class="chatform" id="chatForm"><input id="chatText" maxlength="1000" placeholder="Write a message" aria-label="Message"><button class="btn dark">Send</button></form>
+    <div class="pills"><button class="btn ghost small" type="button" id="blockHere">Block ${esc(otherName)}</button></div>`}</div>`);
+  const bh = $("#blockHere"); if (bh) bh.onclick = async () => { if (await blockPerson(otherId, otherName)) closeModal(); };
   S.onModalClose = () => { openId = null; if (unsubChat) { unsubChat(); unsubChat = null; } };
   drawOrder();
   if (!["requested", "declined"].includes(o.status)) drawContactPanel($("#ordContact"), "ord:" + id, role(o) === "provider" ? o.consumerName : o.providerName);
@@ -62,6 +66,7 @@ export function openOrder(id) {
     c.innerHTML = rows.length ? rows.map((m) => `<div class="msg ${m.from === S.user.uid ? "mine" : ""}">${esc(m.text)}${m.flag ? `<span class="flag" role="note">⚠ ${esc(m.flag)}</span>` : ""}<small>${m.from === S.user.uid ? "You" : esc(m.fromName)} · ${esc(dtStr(m.at))}</small></div>`).join("") : `<p class="muted small">No messages yet. Say hi and arrange the details.</p>`;
     c.scrollTop = c.scrollHeight;
   }, (e) => toast(e.message));
+  if (!$("#chatForm")) return;
   $("#chatForm").onsubmit = async (e) => {
     e.preventDefault(); const t = $("#chatText").value.trim(); if (!t) return;
     if (!(await ensureVerified())) return;

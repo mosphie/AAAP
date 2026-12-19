@@ -5,11 +5,12 @@ import {
   cfg, S, $, $$, esc, img, money, dtStr, dateStr, initial, go, toast, busy, openModal, closeModal,
   TYPES, CATS, catName, CONDITIONS, priceLabel, quote, rentalUnits, km, distLabel, saveLoc, locate, geocode,
   ratingFor, itemRatingFor, stars, isAvailNow, isAvailToday, availLabel, inStock, parseQuery, scoreListing, localInput, pct, ensureVerified,
+  blockPerson,
 } from "./core.js";
 
 const PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z" fill="currentColor"/><circle cx="12" cy="10" r="2.6" fill="#fff"/></svg>';
-const TYPE_COLOR = { rent: "#1f56ff", buy: "#e04600", service: "#7b2ff7" };
-const CAT_COLORS = ["#e04600", "#1f56ff", "#7b2ff7", "#0b7a43", "#b4005a", "#14141a", "#9a5b00", "#00708a"];
+const TYPE_COLOR = { rent: "#1d4ed8", buy: "#0f766e", service: "#7e22ce" };
+const CAT_COLORS = ["#0f766e", "#1d4ed8", "#7e22ce", "#15803d", "#be185d", "#0f172a", "#a16207", "#0e7490"];
 let map = null, mapLayer = null;
 
 const blocked = () => new Set((S.priv && S.priv.blocked) || []);
@@ -60,6 +61,7 @@ export function renderHome() {
       <p>Hire it, buy it or book someone to do it, from people near you. Collect it or get it delivered.</p>
       <form class="searchbar" id="homeSearch" role="search"><input id="hq" type="search" placeholder="Try “marshmallows near me” or “drill for tomorrow”" aria-label="Search AAT"><button class="btn primary">Search</button></form>
       ${locBar()}
+      <div class="pills" style="margin-top:10px"><button class="btn small" type="button" id="homeMap"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style="vertical-align:-3px"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zm0 2.2 6 2v11.6l-6-2V6.2z" fill="currentColor"/></svg> See what's near you on the map</button></div>
     </section>
     <div class="typecards">
       <button class="typecard t-rent" data-type="rent"><b>Rent / Hire</b><span>Borrow tools, gear and gadgets for an hour, a day or a week.</span></button>
@@ -68,6 +70,7 @@ export function renderHome() {
     </div>
     <div id="homeRails"></div>`;
   $("#homeSearch").onsubmit = (e) => { e.preventDefault(); startSearch({ q: $("#hq").value }); };
+  $("#homeMap").onclick = () => startSearch({ view: "map" });
   $$(".typecard").forEach((b) => (b.onclick = () => startSearch({ type: b.dataset.type })));
   bindLocBar(() => renderHome());
   refreshResults(true);
@@ -209,6 +212,27 @@ function loadLeaflet() {
   });
   return leafletLoading;
 }
+// Small map on a listing: a shaded circle around the approximate area, no exact pin.
+function drawItemMap(box, l) {
+  if (!box) return;
+  if (!mapAllowed()) {
+    box.innerHTML = `<div class="mapask"><button class="btn small" type="button" id="itemMapYes">Show area on map</button>
+      <span class="hint">Loads OpenStreetMap, which sees your IP address like any website. <label class="tick" style="display:inline-flex"><input type="checkbox" id="itemMapRemember"> Remember</label></span></div>`;
+    $("#itemMapYes").onclick = () => { S.mapOkOnce = true; if ($("#itemMapRemember").checked) { try { localStorage.setItem("aat.mapOk", "1"); } catch {} } drawItemMap(box, l); };
+    return;
+  }
+  box.innerHTML = `<div class="itemmap" role="img" aria-label="Map of the approximate area around ${esc(l.suburb || "the item")}"><p class="muted small" style="padding:10px">Loading map…</p></div>`;
+  loadLeaflet().then(() => {
+    const el = box.querySelector(".itemmap"); if (!el || !document.body.contains(el)) return;
+    el.innerHTML = "";
+    const m = L.map(el, { zoomControl: false, attributionControl: true, scrollWheelZoom: false, dragging: !matchMedia("(pointer:coarse)").matches }).setView([l.lat, l.lng], 13);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 15, referrerPolicy: "strict-origin-when-cross-origin", attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>' }).addTo(m);
+    L.circle([l.lat, l.lng], { radius: 900, color: TYPE_COLOR[l.type] || "#0f766e", weight: 2, fillOpacity: 0.15 }).addTo(m).bindTooltip(l.suburb || "Approximate area");
+    if (S.loc) L.circleMarker([S.loc.lat, S.loc.lng], { radius: 7, color: "#fff", weight: 3, fillColor: "#0f172a", fillOpacity: 1 }).addTo(m).bindTooltip("You");
+    if (S.loc) { try { m.fitBounds(L.latLngBounds([[l.lat, l.lng], [S.loc.lat, S.loc.lng]]).pad(0.25), { maxZoom: 14 }); } catch {} }
+    setTimeout(() => m.invalidateSize(), 150);
+  }).catch(() => { box.innerHTML = `<p class="muted small">The map couldn't load. Check your internet connection.</p>`; });
+}
 function drawMap(box, rows) {
   if (!mapAllowed()) {
     box.innerHTML = `<div class="empty"><h3>Show the map?</h3><p class="muted">The map is drawn by OpenStreetMap. Loading it shares your IP address with OpenStreetMap and the cdnjs code service, the way any website does. AAT doesn't send them anything else.</p>
@@ -232,11 +256,11 @@ function drawMap(box, rows) {
   }
   if (mapLayer) mapLayer.remove();
   mapLayer = L.layerGroup().addTo(map);
-  if (S.loc) L.circleMarker([S.loc.lat, S.loc.lng], { radius: 8, color: "#fff", weight: 3, fillColor: "#14141a", fillOpacity: 1 }).addTo(mapLayer).bindTooltip("You");
-  if (S.loc && S.search.radius) L.circle([S.loc.lat, S.loc.lng], { radius: S.search.radius * 1000, color: "#ff4f00", weight: 1, fillOpacity: 0.04 }).addTo(mapLayer);
+  if (S.loc) L.circleMarker([S.loc.lat, S.loc.lng], { radius: 8, color: "#fff", weight: 3, fillColor: "#0f172a", fillOpacity: 1 }).addTo(mapLayer).bindTooltip("You");
+  if (S.loc && S.search.radius) L.circle([S.loc.lat, S.loc.lng], { radius: S.search.radius * 1000, color: "#0f766e", weight: 1, fillOpacity: 0.05 }).addTo(mapLayer);
   for (const l of rows) {
     if (l.lat == null) continue;
-    const m = L.circleMarker([l.lat, l.lng], { radius: 10, color: "#fff", weight: 2, fillColor: TYPE_COLOR[l.type] || "#14141a", fillOpacity: 0.95 }).addTo(mapLayer);
+    const m = L.circleMarker([l.lat, l.lng], { radius: 10, color: "#fff", weight: 2, fillColor: TYPE_COLOR[l.type] || "#0f172a", fillOpacity: 0.95 }).addTo(mapLayer);
     const el = document.createElement("div");
     const t = document.createElement("b"); t.textContent = l.title; el.append(t, document.createElement("br"));
     const pr = document.createElement("span"); pr.innerHTML = priceLabel(l); el.append(pr, document.createElement("br"));
@@ -281,7 +305,8 @@ export async function openItem(id) {
       <div class="meta"><span>${isAvailNow(l) ? `<span class="now" style="position:static;display:inline-flex">Now</span> ` : ""}${esc(availLabel(l))}</span><span>${esc(l.suburb)} ${esc(l.postcode || "")}</span>${d != null ? `<span>${distLabel(d)} away</span>` : ""}</div>
       ${l.description ? `<p style="margin:0;white-space:pre-wrap">${esc(l.description)}</p>` : ""}
       <dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
-      <div class="who"><span class="avatar">${initial(prov?.name || l.providerName)}</span><div><b>${esc(prov?.name || l.providerName || "Provider")}</b><div class="small"><span class="muted">Seller</span> ${stars(r.avg, r.count)} <span class="muted">· ${esc(prov?.suburb || "")}</span></div>${badgesHtml(prov, { sales: S.reviews.filter((x) => x.revieweeId === l.providerId && x.role === "consumer").length })}</div></div>
+      ${l.lat != null ? `<div><b class="small">Where it is</b> <span class="muted small">(approximate area, never the exact address)</span><div id="itemMap"></div></div>` : ""}
+      <div class="who"><span class="avatar">${initial(prov?.name || l.providerName)}</span><div><b>${esc(prov?.name || l.providerName || "Provider")}</b><div class="small"><span class="muted">Seller</span> ${stars(r.avg, r.count)} ${prov?.suburb ? `<span class="muted">· ${esc(prov.suburb)}</span>` : ""}</div>${!prov && !mine ? `<div class="small muted">This member keeps their profile private. Their ratings are still shown.</div>` : ""}${badgesHtml(prov, { sales: S.reviews.filter((x) => x.revieweeId === l.providerId && x.role === "consumer").length })}</div></div>
       <p class="small muted" style="margin:0">AAT is the meeting place only: the deal, returns and refunds are between you and the ${l.type === "service" ? "provider" : "seller"}. Check their badges and reviews, pay through AAT, and keep messages in AAT.</p>
       ${revs.length ? `<div class="small">${revs.map((x) => `<p style="margin:4px 0"><span class="badge ok" style="font-size:11px;padding:1px 7px">✓ Verified purchase</span> <span class="stars" aria-label="Seller ${x.rating} of 5">${"★".repeat(x.rating)}${"☆".repeat(5 - x.rating)}</span>${x.itemRating ? ` <span class="muted small">item ${x.itemRating}/5</span>` : ""} ${esc(x.text || "")}</p>`).join("")}</div>` : ""}
       <div id="askRow"></div>
@@ -289,12 +314,10 @@ export async function openItem(id) {
       ${!mine ? `<div class="pills"><button class="btn ghost small" id="report" type="button">Report this listing</button>${S.user ? `<button class="btn ghost small" id="block" type="button">Block this person</button>` : ""}</div>` : ""}
     </div></div>`);
   $$(".protect img").forEach((im) => { im.oncontextmenu = (e) => e.preventDefault(); });
+  drawItemMap($("#itemMap"), l);
   const rep = $("#report"); if (rep) rep.onclick = () => reportForm(l);
   const blk = $("#block"); if (blk) blk.onclick = async () => {
-    if (!confirm(`Block ${l.providerName || "this person"}? You won't see their listings, and they can't get orders from you. Undo any time in Profile › Settings.`)) return;
-    const list = [...new Set([...((S.priv && S.priv.blocked) || []), l.providerId])];
-    try { await S.be.set("private/" + S.user.uid, { blocked: list }, true); S.priv = { ...(S.priv || {}), blocked: list }; closeModal(); toast("Blocked. Their listings are hidden."); refreshResults(location.hash.startsWith("#search") ? false : true); }
-    catch (x) { toast(x.message); }
+    if (await blockPerson(l.providerId, l.providerName)) { closeModal(); refreshResults(location.hash.startsWith("#search") ? false : true); }
   };
   const act = $("#act");
   if (mine) {

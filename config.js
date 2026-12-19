@@ -34,7 +34,7 @@ window.AAT_CONFIG = {
   defaultLocation: { lat: -33.8688, lng: 151.2093, label: "Sydney NSW" },
 
   // Emails that can open the Admin dashboard. Must match isAdmin() in firestore.rules.
-  adminEmails: ["marzdaniel05@gmail.com, joshchannn@gmail.com"],
+  adminEmails: ["marzdaniel05@gmail.com"],
 
   // ---- Legal details shown in the Terms, Privacy Policy and other pages ----
   // Replace every [BRACKETED] value before launch, and have a lawyer review the pages.
@@ -49,7 +49,7 @@ window.AAT_CONFIG = {
     minAge: 18,
     // Change this date whenever you change the Terms or Privacy Policy. Everyone is then asked
     // to accept the new version at their next login. Must match current_terms_version() in supabase.sql.
-    termsVersion: "2026-12-10",
+    termsVersion: "2026-12-16",
   },
 
   // ---- Privacy switches ----

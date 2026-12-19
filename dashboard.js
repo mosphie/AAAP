@@ -11,6 +11,7 @@ const when = (o) => o.completedAt || o.updatedAt || o.createdAt;
 const kp = (label, value, sub = "") => `<div class="stat"><div class="muted">${esc(label)}</div><div class="n">${value}</div>${sub ? `<div class="small">${sub}</div>` : ""}</div>`;
 
 export function renderDashboard() {
+  if (S.dashMode !== S.mode) { S.dashMode = S.mode; view = S.mode === "buyer" ? "buying" : "selling"; }
   $("#view").innerHTML = `<section class="page">
     <div class="pills" style="justify-content:space-between;align-items:center">
       <h1 style="margin:0">My dashboard</h1>

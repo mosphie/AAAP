@@ -104,14 +104,16 @@ export function createLocalStore() {
         return { email: true, mobile: String(pv.phone || "").replace(/\D/g, "").length >= 8, age: !!pv.ageVerified, terms: ok("terms") && ok("privacy") && ok("community"), active: !(sus && (!sus.until || sus.until > Date.now())) };
       };
       const legit = (c) => Object.values(c).every(Boolean);
-      const mine = checks(u.uid), theirs = checks(other), both = legit(mine) && legit(theirs);
+      const blk = ((all["private/" + u.uid] || {}).blocked || []).includes(other) || ((all["private/" + other] || {}).blocked || []).includes(u.uid);
+      const mine = checks(u.uid), theirs = checks(other), both = legit(mine) && legit(theirs) && !blk;
       const myS = all["shares/" + thread + "|" + u.uid], thS = all["shares/" + thread + "|" + other];
-      return { myChecks: mine, theirChecks: theirs, bothLegit: both, iShared: myS ? myS.fields : [], theyShared: both && thS ? thS.snap : null, theyOffered: thS ? thS.fields : [] };
+      return { blocked: blk, myChecks: mine, theirChecks: theirs, bothLegit: both, iShared: myS ? myS.fields : [], theyShared: both && thS ? thS.snap : null, theyOffered: thS ? thS.fields : [] };
     },
     async shareContact(thread, fields) {
       const c = await api.threadContacts(thread), u = me();
       if (!Object.values(c.myChecks).every(Boolean)) throw new Error("Finish your checks first: confirm your email, add your mobile, and accept the current terms.");
       if (!Object.values(c.theirChecks).every(Boolean)) throw new Error("The other person hasn't passed AAT's checks yet, so details can't be swapped.");
+      if (c.blocked) throw new Error("Details can't be shared because one of you has blocked the other.");
       const pv = docs()["private/" + u.uid] || {}, snap = {};
       for (const f of fields) snap[f] = f === "phone" ? pv.phone : f === "email" ? u.email : (pv.addresses || [])[0] || "";
       await api.set("shares/" + thread + "|" + u.uid, { fields, snap, at: Date.now() }); return snap;
