@@ -41,7 +41,7 @@ export function refreshActivity() {
       <div><b>${esc(o.listingTitle)}</b> <span class="ttag ${esc(o.type)}" style="position:static;font-size:11px">${TYPES[o.type]?.short}</span><div>${statusPill(o)}</div>
         <div class="muted small">${prov ? `From ${esc(o.consumerName)}` : `With ${esc(o.providerName)}`} · ${o.type === "rent" ? `${esc(dtStr(o.start))} → ${esc(dtStr(o.end))}` : o.type === "service" ? esc(dtStr(o.when)) : `${esc(o.units)} × ${esc(o.unitWord)}`} · ${o.method === "delivery" ? "Delivery" : o.method === "onsite" ? "On site" : "Collect"}</div></div>
       <div class="acts"><b class="nowrap">${prov ? money(o.providerPayout) : money(o.total)}</b>${needsMe(o) ? `<span class="badge-dot">!</span>` : ""}</div></button>`).join("")}</div>`
-    : `<div class="empty"><h3>Nothing here yet</h3><p class="muted">${prov ? "Requests for your listings show up here." : "Things you buy, hire or book show up here."}</p><a class="btn primary" href="#${prov ? "list" : "search"}">${prov ? "+ List something" : "Find something"}</a></div>`;
+    : `<div class="empty"><h3>Nothing here yet</h3><p class="muted">${prov ? "Requests for your listings show up here." : "Things you buy or hire show up here."}</p><a class="btn primary" href="#${prov ? "list" : "search"}">${prov ? "+ List something" : "Find something"}</a></div>`;
   box.onclick = (e) => { const r = e.target.closest("[data-o]"); if (r) openOrder(r.dataset.o); };
 }
 
@@ -205,7 +205,7 @@ function conditionForm(o, a) {
 }
 const prov2 = (o) => (role(o) === "provider" ? "customer" : o.type === "service" ? "provider" : "seller");
 function disputeForm(o, preset) {
-  const reasons = ["Item not returned", "Item damaged", "Incorrect product", "Not delivered", "Service not performed", "Late delivery or return", "Payment issue", "Other"];
+  const reasons = ["Item not returned", "Item damaged", "Incorrect product", "Not delivered", "Job not done", "Late delivery or return", "Payment issue", "Other"];
   subForm(`<div class="field"><label for="dr">What went wrong?</label><select id="dr">${reasons.map((r) => `<option ${r === preset ? "selected" : ""}>${r}</option>`).join("")}</select></div>
     <div class="field"><label for="dt">Details</label><textarea id="dt" required placeholder="What happened? What would fix it (return, swap, partial refund)?"></textarea></div>
     <p class="hint"><b>Returns and refunds are arranged between you and the ${prov2(o)}.</b> AAT is the meeting place, not a party to the deal, and doesn't decide who is right. This report is saved on the order and shown to the other person. AAT steps in only for scams, safety risks or broken rules. You can still leave a review.</p>`, async () => {

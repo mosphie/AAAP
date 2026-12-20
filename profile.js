@@ -201,7 +201,7 @@ export function renderReaccept(missing) {
 /* ---------------- first-login welcome ---------------- */
 export function welcomeTour(openModal, closeModal) {
   const slides = [
-    ["Welcome to AAT", "Hire it, buy it or book someone to do it, from people nearby. Every listing has a price, and fees are always shown before you pay."],
+    ["Welcome to AAT", "Buy it or hire it (tools, gear or someone to do the job), from people nearby. Every listing has a price, and fees are always shown before you pay."],
     ["Stay safe", "Keep payments inside AAT. Meet in public where you can. Record condition at handover. Use Report a problem if anything goes wrong."],
     ["Your privacy", "AAT never records your screen or keystrokes and uses no ad trackers. Download or delete your data any time in Profile › Settings."],
   ];

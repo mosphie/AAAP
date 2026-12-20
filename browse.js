@@ -8,7 +8,7 @@ import {
   blockPerson, getMode } from "./core.js";
 
 const PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z" fill="currentColor"/><circle cx="12" cy="10" r="2.6" fill="#fff"/></svg>';
-const TYPE_COLOR = { rent: "#1d4ed8", buy: "#0f766e", service: "#7e22ce" };
+const TYPE_COLOR = { rent: "#1d4ed8", buy: "#0f766e", service: "#1d4ed8" };
 const CAT_COLORS = ["#0f766e", "#1d4ed8", "#7e22ce", "#15803d", "#be185d", "#0f172a", "#a16207", "#0e7490"];
 let map = null, mapLayer = null;
 
@@ -83,7 +83,7 @@ export function startSearch(patch) {
 }
 function homeRails() {
   const all = active(), loc = S.loc;
-  if (!all.length) return `<div class="section"><div class="empty"><h3>No listings yet</h3><p class="muted">Be the first in your area. List something to hire, sell or a service you offer.</p>${S.user && getMode() === "buyer" ? "" : `<a class="btn primary" href="#list">+ List something</a>`}</div></div>`;
+  if (!all.length) return `<div class="section"><div class="empty"><h3>No listings yet</h3><p class="muted">${S.user && getMode() === "buyer" ? "Nothing to buy or hire near you yet. Check back soon." : "Be the first in your area: list something to sell or hire out."}</p>${S.user && getMode() === "buyer" ? "" : `<a class="btn primary" href="#list">+ List something</a>`}</div></div>`;
   const near = (l) => !S.search.radius || !loc || (km(loc, l) ?? 0) <= S.search.radius;
   const pool = all.filter(near);
   const nowList = pool.filter(isAvailNow).sort((a, b) => (km(loc, a) ?? 0) - (km(loc, b) ?? 0)).slice(0, 12);
@@ -332,7 +332,7 @@ export async function openItem(id) {
   const revs = S.reviews.filter((x) => x.revieweeId === l.providerId && x.role !== "provider").sort((a, b) => b.createdAt - a.createdAt).slice(0, 3);
   const facts = [];
   if (l.original) facts.push(["Genuine?", `The seller says this is an original, genuine item${l.originalNote ? `: ${esc(l.originalNote)}` : "."}<br><span class="muted small">Not checked by AAT. Ask to see the receipt or serial number before you pay, and report fakes.</span>`]);
-  facts.push([l.type === "service" ? "Service rating" : "Item rating", ir.count ? stars(ir.avg, ir.count) : `<span class="muted">No ratings yet</span>`]);
+  facts.push(["Rating", ir.count ? stars(ir.avg, ir.count) : `<span class="muted">No ratings yet</span>`]);
   if (l.condition && l.type !== "service") facts.push(["Condition", esc(l.condition)]);
   if (l.type === "buy") { facts.push(["In stock", `${esc(l.quantity)}${l.unit ? " × " + esc(l.unit) : ""}`]); }
   if (l.consumable) {

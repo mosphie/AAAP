@@ -206,7 +206,7 @@ function renderModeSwitch() {
   box.onclick = (e) => {
     const b = e.target.closest("[data-mode]"); if (!b || b.dataset.mode === getMode()) return;
     setMode(b.dataset.mode);
-    toast(getMode() === "seller" ? "Selling mode: your shop, orders and earnings" : "Buying mode: find things to buy, hire or book");
+    toast(getMode() === "seller" ? "Selling mode: your shop, orders and earnings" : "Buying mode: find things to buy or hire");
     go(getMode() === "seller" ? "sell" : "home");
   };
 }
