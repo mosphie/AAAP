@@ -13,8 +13,10 @@ export const statusPill = (o) => `<span class="st ${esc(o.status)}">${LABEL[o.st
 const thumb = (o) => { const l = S.listings.find((x) => x.id === o.listingId); const p = img(l?.photos?.[0]); return p ? `<img src="${esc(p)}" alt="">` : initial(o.listingTitle); };
 
 export function renderActivity() {
-  $("#view").innerHTML = `<section class="page"><h1>${S.mode === "seller" ? "Orders for my shop" : "My orders"}</h1>
-    <div class="bar"><span class="seg" id="roleSeg"><button data-r="consumer" aria-pressed="${S.activityRole === "consumer"}">Buying &amp; booking</button><button data-r="provider" aria-pressed="${S.activityRole === "provider"}">Providing</button><button data-r="chats" aria-pressed="${S.activityRole === "chats"}">Chats${(S.enquiries || []).length ? ` (${S.enquiries.length})` : ""}</button></span></div>
+  // The Buying / Selling switch decides which side shows.
+  if (S.activityRole !== "chats" || location.hash === "#activity") S.activityRole = S.mode === "seller" ? "provider" : "consumer";
+  $("#view").innerHTML = `<section class="page"><h1>${S.activityRole === "chats" ? "Messages" : S.mode === "seller" ? "Orders for my shop" : "My orders"}</h1>
+    <div class="bar"><span class="seg" id="roleSeg">${S.mode === "seller" ? `<button data-r="provider" aria-pressed="${S.activityRole === "provider"}">Orders received</button>` : `<button data-r="consumer" aria-pressed="${S.activityRole === "consumer"}">Buying, hiring &amp; booking</button>`}<button data-r="chats" aria-pressed="${S.activityRole === "chats"}">Chats${(S.enquiries || []).length ? ` (${S.enquiries.length})` : ""}</button></span></div>
     <div class="chips" id="fChips">${[["all", "All"], ["action", "Needs action"], ["open", "In progress"], ["completed", "Completed"], ["closed", "Cancelled"]].map(([k, t]) => `<button class="chip" data-f="${k}" aria-pressed="${filter === k}">${t}</button>`).join("")}</div>
     <div id="actList"></div></section>`;
   $("#roleSeg").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; S.activityRole = b.dataset.r; $$("#roleSeg button").forEach((x) => x.setAttribute("aria-pressed", x === b)); refreshActivity(); };

@@ -10,9 +10,9 @@ export const S = {
 
 /* ---------------- catalogue ---------------- */
 export const TYPES = {
-  rent: { label: "Rent / Hire", short: "Hire", verb: "Request booking" },
-  buy: { label: "Buy / Sell", short: "Buy", verb: "Place order" },
-  service: { label: "Services", short: "Service", verb: "Request booking" },
+  rent: { label: "Hire", sellLabel: "Hire out an item", short: "Hire", verb: "Request booking" },
+  buy: { label: "Buy", sellLabel: "Sell an item", short: "Buy", verb: "Place order" },
+  service: { label: "Hire someone", sellLabel: "Offer a service", short: "Hire", verb: "Request booking" },
 };
 export const CATS = [
   { id: "groceries", name: "Groceries & food", consumable: true },
@@ -138,8 +138,7 @@ export function parseQuery(text) {
   if (/\b(now|asap|urgent(ly)?|right away)\b|within\s*\d+\s*min/.test(t)) { out.when = "now"; out.hints.push("available now"); }
   else if (/\b(today|tonight)\b/.test(t)) { out.when = "today"; out.hints.push("available today"); }
   else if (/\btomorrow\b/.test(t)) out.hints.push("for tomorrow");
-  if (/\b(hire|rent|rental|borrow)\b/.test(t)) { out.type = "rent"; out.hints.push("to hire"); }
-  else if (/\bsomeone (who|to)\b|\bservice\b/.test(t)) { out.type = "service"; out.hints.push("a service"); }
+  if (/\b(hire|rent|rental|borrow)\b|\bsomeone (who|to)\b|\bservices?\b/.test(t)) { out.type = "hire"; out.hints.push("to hire"); }
   else if (/\b(buy|purchase)\b/.test(t)) { out.type = "buy"; out.hints.push("to buy"); }
   const under = t.match(/(?:under|below|less than|max)\s*\$?\s*(\d+)/);
   if (under) { out.max = under[1]; out.hints.push(`under $${under[1]}`); }
@@ -233,7 +232,7 @@ export async function ensureVerified(errEl) {
 /* ---------------- what other members see (profile privacy) ---------------- */
 // Hidden details are taken OFF the public profile and kept in your private (encrypted) details,
 // so the database itself never shows them to others.
-const PUBLIC_KEYS = ["name", "suburb", "postcode", "bio", "website", "isBusiness", "businessName", "createdAt", "credentials"];
+const PUBLIC_KEYS = ["name", "suburb", "postcode", "bio", "website", "isBusiness", "businessName", "createdAt", "credentials", "seller", "sellerSince"];
 export const HIDE_GROUPS = { area: ["suburb", "postcode"], bio: ["bio", "website"], business: ["businessName"], credentials: ["credentials"] };
 const groupOf = (k) => Object.keys(HIDE_GROUPS).find((g) => HIDE_GROUPS[g].includes(k));
 export const profilePrivacy = () => ({ visibility: "public", hide: {}, ...((S.priv && S.priv.profilePrivacy) || {}) });
@@ -242,7 +241,7 @@ export const myProfile = () => ({ ...((S.priv && S.priv.hiddenProfile) || {}), .
 export async function publishProfile(patch = {}, privacy = profilePrivacy()) {
   const all = { ...myProfile(), ...patch }, pub = {}, hid = {};
   for (const k of PUBLIC_KEYS) {
-    if (all[k] === undefined || all[k] === "") continue;
+    if (all[k] === undefined || all[k] === "" || all[k] === null) continue;
     const g = groupOf(k);
     if (g && privacy.hide && privacy.hide[g]) hid[k] = all[k]; else pub[k] = all[k];
   }
@@ -274,6 +273,7 @@ export async function blockPerson(uid, name) {
 // One account can buy and sell. The switch only changes what the app shows first; it never limits what you can do.
 const modeKey = () => "aat.mode." + (S.user ? S.user.uid : "guest");
 export function getMode() {
+  if (S.user && S.profile && !isSeller()) { S.mode = "buyer"; S.modeFor = modeKey(); return S.mode; }
   if (S.mode && S.modeFor === modeKey()) return S.mode;
   S.modeFor = modeKey();
   try { S.mode = localStorage.getItem(S.modeFor) === "seller" ? "seller" : "buyer"; } catch { S.mode = "buyer"; }
@@ -284,4 +284,14 @@ export function setMode(m) {
   S.modeFor = modeKey();
   try { localStorage.setItem(S.modeFor, S.mode); } catch {}
   S.activityRole = S.mode === "seller" ? "provider" : "consumer";
+}
+
+/* ---------------- seller account on / off ---------------- */
+// New members start as buyers. Turning the seller account on (with a short setup) unlocks Selling mode.
+// Older accounts that already have listings count as sellers.
+export function isSeller() {
+  if (!S.user || !S.profile) return false;
+  if (S.profile.seller === true) return true;
+  if (S.profile.seller === false) return false;
+  return S.listings.some((l) => l.providerId === S.user.uid);
 }

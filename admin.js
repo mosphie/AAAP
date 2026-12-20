@@ -1,6 +1,7 @@
 import { cfg, S, $, $$, esc, money, dateStr, dtStr, toast, TYPES, catName, priceLabel, ratingFor, itemRatingFor, audit, pct, activeSuspension } from "./core.js";
 import { statusPill } from "./activity.js";
 import { columnChart, barList, lastDays, lastWeeks, bucketSum } from "./charts.js";
+import { drawLive, drawRadar } from "./watch.js";
 
 const A = { orders: [], profiles: [], searches: [], suspensions: [], audit: [], reports: [], subscribed: false };
 let tab = "overview";
@@ -15,7 +16,7 @@ export function renderAdmin() {
   subscribe();
   $("#view").innerHTML = `<section class="page"><h1>Admin dashboard</h1>
     <p class="muted">${S.be.mode === "demo" ? "Demo mode: shows data saved in this browser. Everyone signed in can open Admin in demo mode." : "Only accounts listed in adminEmails can open this page."}</p>
-    <div class="tabs" role="tablist" id="atabs">${[["overview", "Overview"], ["security", "Security & health"], ["users", "Users"], ["listings", "Listings"], ["reports", "Reports"], ["orders", "Transactions"], ["disputes", "Disputes"], ["searches", "Searches"], ["audit", "Audit log"]]
+    <div class="tabs" role="tablist" id="atabs">${[["overview", "Overview"], ["live", "Live"], ["radar", "Risk radar"], ["security", "Security & health"], ["users", "Users"], ["listings", "Listings"], ["reports", "Reports"], ["orders", "Transactions"], ["disputes", "Disputes"], ["searches", "Searches"], ["audit", "Audit log"]]
       .map(([k, t]) => `<button class="tab" role="tab" data-t="${k}" aria-selected="${tab === k}">${t}</button>`).join("")}</div>
     <div id="mfaWarn"></div><div id="atab"></div></section>`;
   if (S.be.mfaState) S.be.mfaState().then((st) => {
@@ -30,6 +31,8 @@ export function renderAdmin() {
 export function refreshAdmin() {
   const box = $("#atab"); if (!box) return;
   if (tab === "security") return drawSecurity(box);
+  if (tab === "live") { if (!box.querySelector("#liveRefresh")) drawLive(box, A); return; }
+  if (tab === "radar") { if (!box.querySelector("#radarRefresh")) drawRadar(box, A); return; }
   clearInterval(SEC.timer); SEC.timer = null;
   const O = A.orders, L = S.listings, P = A.profiles, susById = new Map(A.suspensions.filter(activeSuspension).map((s) => [s.id, s])), sus = new Set(susById.keys());
   const sum = (a, k) => a.reduce((t, o) => t + (o[k] || 0), 0);

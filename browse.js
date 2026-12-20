@@ -5,8 +5,7 @@ import {
   cfg, S, $, $$, esc, img, money, dtStr, dateStr, initial, go, toast, busy, openModal, closeModal,
   TYPES, CATS, catName, CONDITIONS, priceLabel, quote, rentalUnits, km, distLabel, saveLoc, locate, geocode,
   ratingFor, itemRatingFor, stars, isAvailNow, isAvailToday, availLabel, inStock, parseQuery, scoreListing, localInput, pct, ensureVerified,
-  blockPerson,
-} from "./core.js";
+  blockPerson, getMode } from "./core.js";
 
 const PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z" fill="currentColor"/><circle cx="12" cy="10" r="2.6" fill="#fff"/></svg>';
 const TYPE_COLOR = { rent: "#1d4ed8", buy: "#0f766e", service: "#7e22ce" };
@@ -15,7 +14,9 @@ let map = null, mapLayer = null;
 
 const blocked = () => new Set((S.priv && S.priv.blocked) || []);
 // Live mode: the database already hides listings of sellers on hold. Demo mode: S.held (see app.js).
-const active = () => { const b = blocked(), h = S.held || new Set(); return S.listings.filter((l) => l.status === "active" && inStock(l) && !b.has(l.providerId) && !h.has(l.providerId)); };
+// Buying mode shows only other members' items, hires and services (never your own listings).
+const active = () => { const b = blocked(), h = S.held || new Set(), me = S.user && getMode() === "buyer" ? S.user.uid : null;
+  return S.listings.filter((l) => l.status === "active" && inStock(l) && !b.has(l.providerId) && !h.has(l.providerId) && l.providerId !== me); };
 const here = () => S.loc || cfg.defaultLocation;
 
 /* ---------- shared pieces ---------- */
@@ -58,15 +59,14 @@ export function renderHome() {
   $("#view").innerHTML = `<section class="hero">
       <span class="kick">ANYTHING. ANYWHERE. ANYTIME.</span>
       <h1>${esc(cfg.tagline || "Whatever you need, find it nearby.").replace(/(nearby\.?)$/i, '<span class="grad">$1</span>')}</h1>
-      <p>Hire it, buy it or book someone to do it, from people near you. Collect it or get it delivered.</p>
+      <p>Buy it, or hire it (tools, gear or someone to do the job), from people near you. Collect it or get it delivered.</p>
       <form class="searchbar" id="homeSearch" role="search"><input id="hq" type="search" placeholder="Try “marshmallows near me” or “drill for tomorrow”" aria-label="Search AAT"><button class="btn primary">Search</button></form>
       ${locBar()}
       <div class="pills" style="margin-top:10px"><button class="btn small" type="button" id="homeMap"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style="vertical-align:-3px"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zm0 2.2 6 2v11.6l-6-2V6.2z" fill="currentColor"/></svg> See what's near you on the map</button></div>
     </section>
     <div class="typecards">
-      <button class="typecard t-rent" data-type="rent"><b>Rent / Hire</b><span>Borrow tools, gear and gadgets for an hour, a day or a week.</span></button>
-      <button class="typecard t-buy" data-type="buy"><b>Buy / Sell</b><span>Groceries, essentials and things people no longer need.</span></button>
-      <button class="typecard t-service" data-type="service"><b>Services</b><span>Mowing, cleaning, moving, assembly and more.</span></button>
+      <button class="typecard t-buy" data-type="buy"><b>Buy</b><span>Groceries, essentials and things people no longer need.</span></button>
+      <button class="typecard t-rent" data-type="hire"><b>Hire</b><span>Hire tools and gear, or hire someone for a job: mowing, cleaning, moving and more.</span></button>
     </div>
     <div id="homeRails"></div>`;
   $("#homeSearch").onsubmit = (e) => { e.preventDefault(); startSearch({ q: $("#hq").value }); };
@@ -83,7 +83,7 @@ export function startSearch(patch) {
 }
 function homeRails() {
   const all = active(), loc = S.loc;
-  if (!all.length) return `<div class="section"><div class="empty"><h3>No listings yet</h3><p class="muted">Be the first in your area. List something to hire, sell or a service you offer.</p><a class="btn primary" href="#list">+ List something</a></div></div>`;
+  if (!all.length) return `<div class="section"><div class="empty"><h3>No listings yet</h3><p class="muted">Be the first in your area. List something to hire, sell or a service you offer.</p>${S.user && getMode() === "buyer" ? "" : `<a class="btn primary" href="#list">+ List something</a>`}</div></div>`;
   const near = (l) => !S.search.radius || !loc || (km(loc, l) ?? 0) <= S.search.radius;
   const pool = all.filter(near);
   const nowList = pool.filter(isAvailNow).sort((a, b) => (km(loc, a) ?? 0) - (km(loc, b) ?? 0)).slice(0, 12);
@@ -107,7 +107,7 @@ export function renderSearch() {
     <form class="searchbar" id="sForm" role="search"><input id="sq" type="search" value="${esc(f.q)}" placeholder="What do you need?" aria-label="Search"><button class="btn primary">Search</button></form>
     <div class="hints" id="hints"></div>
     ${locBar()}
-    <div class="chips" id="typeChips">${[["all", "Everything"], ["rent", "Hire"], ["buy", "Buy"], ["service", "Services"]].map(([k, t]) => `<button class="chip" data-t="${k}" aria-pressed="${f.type === k}">${t}</button>`).join("")}
+    <div class="chips" id="typeChips">${[["all", "Everything"], ["buy", "Buy"], ["hire", "Hire"]].map(([k, t]) => `<button class="chip" data-t="${k}" aria-pressed="${f.type === k}">${t}</button>`).join("")}
       <button class="chip" id="nowChip" aria-pressed="${f.when === "now"}">Available now</button>
       <button class="chip" id="moreF" aria-expanded="false">More filters</button></div>
     <div class="filters hide" id="filters">
@@ -153,12 +153,53 @@ export function renderSearch() {
   refreshResults(false);
 }
 
+// "Similar items": listings close to what you searched for (same category, similar words, near spellings).
+// For buyers, "Hire" covers hiring an item and hiring someone for a job (services).
+const typeMatch = (want, have) => !want || want === "all" || want === have || (want === "hire" && (have === "rent" || have === "service"));
+function editDist1(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, diff = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++diff > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return diff + (a.length - i) + (b.length - j) <= 1;
+}
+function similarResults(rows, p) {
+  if (!p.words.length && S.search.cat === "all") return [];
+  const shown = new Set(rows.map((r) => r.id)), cats = new Set(rows.slice(0, 6).map((r) => r.category));
+  if (S.search.cat !== "all") cats.add(S.search.cat);
+  for (const w of p.words) for (const c of CATS) if (catName(c.id).toLowerCase().includes(w)) cats.add(c.id);
+  const out = [];
+  for (const l of active()) {
+    if (shown.has(l.id)) continue;
+    const titleWords = (l.title + " " + (l.description || "")).toLowerCase().split(/[^a-z0-9]+/).filter((x) => x.length > 2);
+    let s = cats.has(l.category) ? 4 : 0;
+    for (const w of p.words) {
+      if (w.length < 3) continue;
+      if (titleWords.some((t) => t.startsWith(w.slice(0, 4)) || w.startsWith(t.slice(0, 4)))) s += 3;
+      else if (w.length >= 4 && titleWords.some((t) => editDist1(t, w))) s += 3;
+    }
+    if (S.search.type !== "all" && typeMatch(S.search.type, l.type)) s += 1;
+    if (s < 3) continue;
+    const d = km(S.loc, l);
+    if (S.loc && S.search.radius && d != null && d > S.search.radius * 2) continue;
+    out.push({ ...l, _score: s + (d != null ? 3 / (1 + d) : 0), _dist: d });
+  }
+  return out.sort((a, b) => b._score - a._score).slice(0, 8);
+}
+function recentSearches(add) {
+  let list = []; try { list = JSON.parse(localStorage.getItem("aat.recent") || "[]"); } catch {}
+  if (add) { list = [add, ...list.filter((x) => x.toLowerCase() !== add.toLowerCase())].slice(0, 6); try { localStorage.setItem("aat.recent", JSON.stringify(list)); } catch {} }
+  return list;
+}
 function results() {
   const f = S.search, p = parseQuery(f.q), loc = S.loc;
   const min = f.min ? Math.round(+f.min * 100) : null, max = f.max ? Math.round(+f.max * 100) : null;
   const rows = [];
   for (const l of active()) {
-    if (f.type !== "all" && l.type !== f.type) continue;
+    if (!typeMatch(f.type, l.type)) continue;
     if (f.when === "now" && !isAvailNow(l)) continue;
     if (f.when === "today" && !isAvailToday(l)) continue;
     if (f.cat !== "all" && l.category !== f.cat) continue;
@@ -192,10 +233,20 @@ export function refreshResults(home) {
   if (S.logSearch) { S.logSearch = false; S.be.add("searches", { q: S.search.q.slice(0, 120), results: rows.length, type: S.search.type, at: Date.now(), uid: S.user && S.priv?.analytics ? S.user.uid : null }).catch(() => {}); }
   if (S.search.view === "map") return drawMap(box, rows);
   if (map) { map.remove(); map = null; }
-  box.innerHTML = rows.length ? `<div class="grid">${rows.map(card).join("")}</div>`
-    : `<div class="empty"><h3>Nothing nearby matches yet</h3><p class="muted">Try a wider distance or fewer filters. If you have this, you could be the first to list it.</p><div class="pills" style="justify-content:center">
+  const q = (S.search.q || "").trim(); if (q) recentSearches(q);
+  const sim = similarResults(rows, p);
+  const relCats = [...new Set([...rows, ...sim].map((l) => l.category))].filter((c) => c !== S.search.cat).slice(0, 5);
+  const related = [...relCats.map((c) => `<button class="chip" type="button" data-rcat="${esc(c)}">${esc(catName(c))}</button>`),
+    ...recentSearches().filter((x) => x.toLowerCase() !== q.toLowerCase()).slice(0, 4).map((x) => `<button class="chip" type="button" data-rq="${esc(x)}">↺ ${esc(x)}</button>`)];
+  const extra = (sim.length ? `<div class="simbox"><h2>${rows.length ? "Similar items you might like" : "Close matches nearby"}</h2><p class="muted small" style="margin:-6px 0 10px">Same kind of thing or similar words to “${esc(q || catName(S.search.cat))}”.</p><div class="grid">${sim.map(card).join("")}</div></div>` : "")
+    + (related.length ? `<div class="related"><b class="small">Related searches</b><div class="chips">${related.join("")}</div></div>` : "");
+  box.innerHTML = rows.length ? `<div class="grid">${rows.map(card).join("")}</div>${extra}`
+    : (sim.length ? `<div class="empty" style="padding:16px"><h3 style="margin:0">No exact matches</h3><p class="muted" style="margin:4px 0 0">Here are similar things instead.</p></div>${extra}` : "") +
+    `<div class="empty ${sim.length ? "hide" : ""}"><h3>Nothing nearby matches yet</h3><p class="muted">Try a wider distance or fewer filters. If you have this, you could be the first to list it.</p><div class="pills" style="justify-content:center">
        <button class="btn" id="wider">Search any distance</button><a class="btn primary" href="#list">+ List something</a></div></div>`;
   bindCards(box);
+  box.querySelectorAll("[data-rcat]").forEach((b) => (b.onclick = () => startSearch({ q: "", cat: b.dataset.rcat })));
+  box.querySelectorAll("[data-rq]").forEach((b) => (b.onclick = () => startSearch({ q: b.dataset.rq })));
   const w = $("#wider"); if (w) w.onclick = () => { S.search.radius = 0; Object.assign(S.search, { when: "any", cat: "all", min: "", max: "", rating: 0, condition: "any" }); renderSearch(); };
 }
 

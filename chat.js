@@ -95,7 +95,8 @@ export function openEnquiry(id, l) {
 
 // List of chats for the Activity page.
 export function chatsListHtml() {
-  const es = [...(S.enquiries || [])].sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+  const sellerMode = S.mode === "seller";
+  const es = [...(S.enquiries || [])].filter((e) => (e.sellerId === S.user.uid) === sellerMode).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
   return es.length ? `<div class="list">${es.map((e) => { const seller = e.sellerId === S.user.uid; return `<button class="row" data-enq="${esc(e.id)}" style="grid-template-columns:1fr auto">
       <div><b>${esc(e.listingTitle)}</b><div class="muted small">${seller ? `${esc(e.buyerName)} asked about your listing` : `You asked ${esc(e.sellerName)}`} · ${esc(dtStr(e.lastAt || e.createdAt))}</div></div>
       <span class="pill">${isBlocked(seller ? e.buyerId : e.sellerId) ? "Blocked" : seller ? "Selling" : "Buying"}</span></button>`; }).join("")}</div>`

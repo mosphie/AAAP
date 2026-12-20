@@ -11,15 +11,14 @@ const when = (o) => o.completedAt || o.updatedAt || o.createdAt;
 const kp = (label, value, sub = "") => `<div class="stat"><div class="muted">${esc(label)}</div><div class="n">${value}</div>${sub ? `<div class="small">${sub}</div>` : ""}</div>`;
 
 export function renderDashboard() {
-  if (S.dashMode !== S.mode) { S.dashMode = S.mode; view = S.mode === "buyer" ? "buying" : "selling"; }
+  view = S.mode === "seller" ? "selling" : "buying";
   $("#view").innerHTML = `<section class="page">
     <div class="pills" style="justify-content:space-between;align-items:center">
       <h1 style="margin:0">My dashboard</h1>
-      <span class="seg" id="dSeg" role="group" aria-label="Dashboard view">
-        <button data-v="selling" aria-pressed="${view === "selling"}">Selling</button><button data-v="buying" aria-pressed="${view === "buying"}">Buying</button></span></div>
+      <span class="pill">${view === "selling" ? "Selling" : "Buying"}</span></div>
     <p class="muted" style="margin:6px 0 0">Only you can see this. Figures update live.</p>
     <div id="dBody"></div></section>`;
-  $("#dSeg").onclick = (e) => { const b = e.target.closest("[data-v]"); if (!b) return; view = b.dataset.v; renderDashboard(); };
+
   refreshDashboard();
 }
 

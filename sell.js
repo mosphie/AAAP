@@ -1,5 +1,5 @@
 // Seller home ("My shop"): what you sell, hire out and offer, plus requests waiting for you.
-import { S, $, esc, money, go, toast, TYPES, priceLabel, availLabel, initial, img, dtStr } from "./core.js";
+import { cfg, S, $, esc, money, go, toast, TYPES, priceLabel, availLabel, initial, img, dtStr, openModal, closeModal, myProfile, publishProfile, setMode } from "./core.js";
 
 const SECTIONS = [
   ["buy", "Items for sale", "Things you sell: from snacks to furniture.", "+ Sell an item"],
@@ -65,8 +65,52 @@ export function refreshSell() {
           <div><h2 style="margin:0">${title} <span class="muted small">(${rows.length})</span></h2><div class="muted small">${blurb}</div></div>
           <button class="btn small" type="button" data-add="${type}">${addLabel}</button></div>
         ${rows.length ? `<div class="list" style="margin-top:8px">${rows.map(row).join("")}</div>`
-          : `<div class="empty" style="padding:18px"><p class="muted" style="margin:0">Nothing here yet. ${esc(TYPES[type].label)} listings you add show up here.</p></div>`}`;
+          : `<div class="empty" style="padding:18px"><p class="muted" style="margin:0">Nothing here yet. Tap “${esc(addLabel.replace("+ ", ""))}” to add one.</p></div>`}`;
     }).join("")}`;
   const so = box.querySelector("[data-seller-orders]");
   if (so) so.onclick = (e) => { e.preventDefault(); S.activityRole = "provider"; go("activity"); };
+}
+
+// ---------- seller account: set up (on) and switch off ----------
+export function sellerSetup(after) {
+  const p = myProfile(), pv = S.priv || {};
+  openModal(`<div class="info"><span class="kick" style="display:block">SELLER ACCOUNT</span><h2 style="margin:2px 0 6px">Start selling on AAT</h2>
+    <p class="muted" style="margin:0 0 10px">Sell items, hire out things you own, or offer services. It's free to list: AAT takes a ${esc(Math.round((cfg.commissionRate || 0) * 100))}% commission only when you make a sale. Buyers pay no AAT fee.</p>
+    <form class="form" id="sellerForm">
+      <div class="row2"><div class="field"><label for="sSub">Suburb</label><input id="sSub" type="text" required maxlength="60" value="${esc(p.suburb || "")}" autocomplete="address-level2"></div>
+        <div class="field"><label for="sPc">Postcode</label><input id="sPc" type="text" required inputmode="numeric" pattern="[0-9]{4}" maxlength="4" value="${esc(p.postcode || "")}" autocomplete="postal-code"></div></div>
+      <div class="field"><label for="sPh">Mobile <span class="muted small">(kept private; only shared if you choose, with legit members)</span></label><input id="sPh" type="tel" required inputmode="tel" autocomplete="tel" value="${esc(pv.phone || "")}" placeholder="04xx xxx xxx"></div>
+      <div class="field"><label for="sBio">About you or your business <span class="muted small">(shown on your profile)</span></label><textarea id="sBio" maxlength="500" rows="3" placeholder="e.g. Local handyman with 10 years' experience. Tools for hire in the Inner West.">${esc(p.bio || "")}</textarea></div>
+      <label class="opt"><input type="checkbox" id="sBiz" ${p.isBusiness ? "checked" : ""}><span>I'm selling as a business</span></label>
+      <div class="field ${p.isBusiness ? "" : "hide"}" id="sBizRow"><label for="sBizName">Business name</label><input id="sBizName" type="text" maxlength="80" value="${esc(p.businessName || "")}"></div>
+      <label class="opt"><input type="checkbox" id="sAgree" required><span>I'll describe items and services honestly, follow the <a href="#community" target="_blank" rel="noopener">Community rules</a>, and arrange pick-up, delivery, returns and disputes directly with buyers. I understand <b>AAT is a platform tool and isn't a party to my sales</b>.</span></label>
+      <p class="hint">You can add your ABN, licence and insurance later in Profile › Details. You can switch your seller account off any time.</p>
+      <p class="err" id="sErr" role="alert"></p>
+      <button class="btn primary" type="submit">Turn on my seller account</button></form></div>`);
+  $("#sBiz").onchange = (e) => $("#sBizRow").classList.toggle("hide", !e.target.checked);
+  $("#sellerForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const phone = $("#sPh").value.trim();
+    if (phone.replace(/\D/g, "").length < 8) { $("#sErr").textContent = "Please enter a mobile number."; return; }
+    const btn = e.target.querySelector("[type=submit]"); btn.disabled = true;
+    try {
+      await S.be.set("private/" + S.user.uid, { phone }, true); S.priv = { ...(S.priv || {}), phone };
+      await publishProfile({ seller: true, sellerSince: S.profile.sellerSince || Date.now(), suburb: $("#sSub").value.trim(), postcode: $("#sPc").value.trim(),
+        bio: $("#sBio").value.trim(), isBusiness: $("#sBiz").checked, businessName: $("#sBiz").checked ? $("#sBizName").value.trim() : "" });
+      setMode("seller"); closeModal(); toast("Your seller account is on. Welcome to selling!");
+      go(after || "sell");
+    } catch (x) { $("#sErr").textContent = x.message; btn.disabled = false; }
+  };
+}
+
+export async function sellerOff() {
+  const live = S.listings.filter((l) => l.providerId === S.user.uid && l.status === "active");
+  const open = S.orders.filter((o) => o.providerId === S.user.uid && ["requested", "accepted", "active", "inProgress"].includes(o.status)).length;
+  if (!confirm(`Switch off your seller account?\n\n• ${live.length} live listing(s) will be paused and hidden from buyers\n• You can't add new listings until you switch it back on${open ? `\n• You still need to finish or cancel ${open} open order(s)` : ""}\n\nYour listings, ratings and earnings history are kept.`)) return false;
+  try {
+    for (const l of live) await S.be.update("listings/" + l.id, { status: "paused", updatedAt: Date.now() });
+    await publishProfile({ seller: false });
+    setMode("buyer"); toast("Seller account switched off. Your listings are paused.");
+    return true;
+  } catch (x) { toast(x.message); return false; }
 }

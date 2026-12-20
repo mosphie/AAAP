@@ -1,7 +1,8 @@
-import { cfg, S, $, $$, esc, img, money, dateStr, initial, go, toast, busy, TYPES, priceLabel, ratingFor, buyerRatingFor, stars, availLabel, pct, myProfile, publishProfile, profilePrivacy, setBlocked } from "./core.js";
+import { cfg, S, $, $$, esc, img, money, dateStr, initial, go, toast, busy, TYPES, priceLabel, ratingFor, buyerRatingFor, stars, availLabel, pct, myProfile, publishProfile, profilePrivacy, setBlocked, isSeller } from "./core.js";
 import { statusPill } from "./activity.js";
 import { AGREEMENTS, legalInfo } from "./legal.js";
 import { trustSectionHtml, bindTrustSection, badgesHtml } from "./trust.js";
+import { sellerSetup, sellerOff } from "./sell.js";
 import { passwordProblem, loginWait, loginFailed, loginOk, waitText, mountCaptcha, securitySettingsHtml, bindSecuritySettings } from "./security.js";
 
 let tab = "details";
@@ -227,6 +228,7 @@ export function holdText() {
 
 /* ---------------- profile ---------------- */
 export function renderProfile() {
+  if (S.mode !== "seller" && (tab === "listings" || tab === "earnings")) tab = "details";
   const r = ratingFor(S.user.uid), rb = buyerRatingFor(S.user.uid);
   $("#view").innerHTML = `<section class="page">
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:-8px"><a class="btn small" href="#dashboard">My dashboard</a><button class="btn small" type="button" id="topLogout">Log out</button></div>
@@ -234,7 +236,7 @@ export function renderProfile() {
       <div><h1 style="margin:0">${esc(S.profile.name)}</h1><div class="meta"><span class="muted">As seller</span>${stars(r.avg, r.count)}<span class="muted">As buyer</span>${stars(rb.avg, rb.count)}<span>${esc(myProfile().suburb || "")}</span>${S.profile.isBusiness ? `<span class="pill">Business${S.profile.businessName ? ": " + esc(S.profile.businessName) : ""}</span>` : ""}<span>Member since ${esc(dateStr(S.profile.createdAt))}</span></div></div></div>
     ${badgesHtml(S.profile, { since: false })}
     ${S.suspended ? `<p class="err">${esc(holdText())}</p>` : ""}
-    <div class="tabs" role="tablist" id="ptabs">${[["details", "Details"], ["listings", "My listings"], ["earnings", "Earnings"], ["history", "History"], ["reviews", "Reviews"], ["settings", "Settings"]]
+    <div class="tabs" role="tablist" id="ptabs">${[["details", "Details"], ...(S.mode === "seller" ? [["listings", "My listings"], ["earnings", "Earnings"]] : []), ["history", "History"], ["reviews", "Reviews"], ["settings", "Settings"]]
       .map(([k, t]) => `<button class="tab" role="tab" data-t="${k}" aria-selected="${tab === k}">${t}</button>`).join("")}</div>
     <div id="ptab"></div></section>`;
   $("#topLogout").onclick = async () => { await S.be.logout(); toast("Logged out"); go("home"); };
@@ -333,6 +335,10 @@ function drawTab() {
         <p class="hint">AAT never records your screen or keystrokes and uses no advertising trackers. <a href="#privacy">Privacy Policy</a> · <a href="#cookies">Storage and tracking</a></p>
         <div class="pills"><button class="btn" id="export">Download my data</button><button class="btn danger" id="delete">Delete my account</button></div>
         <div id="privMsg" class="hint"></div></fieldset>
+      <fieldset id="sellF"><legend>Seller account</legend>
+        <label class="switch"><input type="checkbox" role="switch" id="sellerSw" ${isSeller() ? "checked" : ""}><span class="slider" aria-hidden="true"></span>
+          <span><b>${isSeller() ? "On: you can sell, hire out and offer services" : "Off: you're buying only"}</b><br><span class="muted small">${isSeller() ? "Switching off pauses your listings. Your ratings and history are kept." : "Switch on to set up your seller profile and start listing."}</span></span></label>
+        ${isSeller() ? `<button class="btn small" type="button" id="sellerEdit">Update seller profile</button>` : ""}</fieldset>
       <fieldset id="seeF"><legend>What other members see</legend>
         <p class="small" style="margin:0">Your display name always shows on your listings, reviews and chats. It can be a first name or nickname. Hidden details are taken off your public profile and kept private.</p>
         <label class="opt"><input type="radio" name="vis" value="public" ${profilePrivacy().visibility !== "contacts" ? "checked" : ""}><span><b>Everyone can see my profile</b></span></label>
@@ -369,6 +375,11 @@ function drawTab() {
       try { await S.be.set("private/" + uid, { [key]: on }, true); S.priv = { ...(S.priv || {}), [key]: on }; await saveConsents(consentRows(uid, [[doc, on]], "settings")); toast(on ? "Turned on" : "Turned off"); }
       catch (x) { toast(x.message); e.target.checked = !on; }
     });
+    $("#sellerSw").onchange = async (e) => {
+      if (e.target.checked) { e.target.checked = false; sellerSetup("sell"); }
+      else { const done = await sellerOff(); if (!done) e.target.checked = true; else window.dispatchEvent(new Event("aat:route")); }
+    };
+    const se = $("#sellerEdit"); if (se) se.onclick = () => sellerSetup("profile");
     $("#seeSave").onclick = async (e) => {
       const hide = {}; $$("#seeF [data-show]").forEach((x) => { if (!x.checked) hide[x.dataset.show] = true; });
       const pp = { visibility: ($("#seeF input[name=vis]:checked") || {}).value === "contacts" ? "contacts" : "public", hide };
