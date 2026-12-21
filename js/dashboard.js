@@ -106,7 +106,7 @@ function buying() {
   const r = buyerRatingFor(me);
   const chats = (S.enquiries || []).filter((e) => e.buyerId === me).length;
   const byType = Object.keys(TYPES).map((t) => ({ label: TYPES[t].label, value: done.filter((o) => o.type === t).reduce((s, o) => s + (o.total || 0), 0) }));
-  if (!bought.length) return `<div class="empty" style="margin-top:16px"><h3>No orders yet</h3><p class="muted">Find something to hire, buy or book nearby. Your orders and spending will show here.</p><a class="btn primary" href="#search">Find something</a></div>`;
+  if (!bought.length) return `<div class="empty" style="margin-top:16px"><h3>No orders yet</h3><p class="muted">Find something to buy or hire nearby. Your orders and spending will show here.</p><a class="btn primary" href="#search">Find something</a></div>`;
   return `<div class="stats" style="margin-top:14px">
       ${kp("You've spent", esc(money(spent)), "no AAT fees for buyers")}
       ${kp("Orders", esc(bought.length), `${esc(open.length)} in progress · ${esc(done.length)} completed`)}

@@ -12,7 +12,7 @@ export const S = {
 export const TYPES = {
   rent: { label: "Hire", sellLabel: "Hire out an item", short: "Hire", verb: "Request booking" },
   buy: { label: "Buy", sellLabel: "Sell an item", short: "Buy", verb: "Place order" },
-  service: { label: "Services", sellLabel: "Offer a service", short: "Service", verb: "Request booking" },
+  service: { label: "Hire someone", sellLabel: "Offer a service", short: "Hire", verb: "Request booking" },
 };
 export const CATS = [
   { id: "groceries", name: "Groceries & food", consumable: true },
@@ -138,8 +138,7 @@ export function parseQuery(text) {
   if (/\b(now|asap|urgent(ly)?|right away)\b|within\s*\d+\s*min/.test(t)) { out.when = "now"; out.hints.push("available now"); }
   else if (/\b(today|tonight)\b/.test(t)) { out.when = "today"; out.hints.push("available today"); }
   else if (/\btomorrow\b/.test(t)) out.hints.push("for tomorrow");
-  if (/\b(hire|rent|rental|borrow)\b/.test(t)) { out.type = "rent"; out.hints.push("to hire"); }
-  else if (/\bsomeone (who|to)\b|\bservice\b/.test(t)) { out.type = "service"; out.hints.push("a service"); }
+  if (/\b(hire|rent|rental|borrow)\b|\bsomeone (who|to)\b|\bservices?\b/.test(t)) { out.type = "hire"; out.hints.push("to hire"); }
   else if (/\b(buy|purchase)\b/.test(t)) { out.type = "buy"; out.hints.push("to buy"); }
   const under = t.match(/(?:under|below|less than|max)\s*\$?\s*(\d+)/);
   if (under) { out.max = under[1]; out.hints.push(`under $${under[1]}`); }

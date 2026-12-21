@@ -8,7 +8,7 @@ import {
   blockPerson, getMode } from "./core.js";
 
 const PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z" fill="currentColor"/><circle cx="12" cy="10" r="2.6" fill="#fff"/></svg>';
-const TYPE_COLOR = { rent: "#1d4ed8", buy: "#0f766e", service: "#7e22ce" };
+const TYPE_COLOR = { rent: "#1d4ed8", buy: "#0f766e", service: "#1d4ed8" };
 const CAT_COLORS = ["#0f766e", "#1d4ed8", "#7e22ce", "#15803d", "#be185d", "#0f172a", "#a16207", "#0e7490"];
 let map = null, mapLayer = null;
 
@@ -59,15 +59,14 @@ export function renderHome() {
   $("#view").innerHTML = `<section class="hero">
       <span class="kick">ANYTHING. ANYWHERE. ANYTIME.</span>
       <h1>${esc(cfg.tagline || "Whatever you need, find it nearby.").replace(/(nearby\.?)$/i, '<span class="grad">$1</span>')}</h1>
-      <p>Hire it, buy it or book someone to do it, from people near you. Collect it or get it delivered.</p>
+      <p>Buy it, or hire it (tools, gear or someone to do the job), from people near you. Collect it or get it delivered.</p>
       <form class="searchbar" id="homeSearch" role="search"><input id="hq" type="search" placeholder="Try “marshmallows near me” or “drill for tomorrow”" aria-label="Search AAT"><button class="btn primary">Search</button></form>
       ${locBar()}
       <div class="pills" style="margin-top:10px"><button class="btn small" type="button" id="homeMap"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style="vertical-align:-3px"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zm0 2.2 6 2v11.6l-6-2V6.2z" fill="currentColor"/></svg> See what's near you on the map</button></div>
     </section>
     <div class="typecards">
-      <button class="typecard t-rent" data-type="rent"><b>Hire</b><span>Borrow tools, gear and gadgets for an hour, a day or a week.</span></button>
       <button class="typecard t-buy" data-type="buy"><b>Buy</b><span>Groceries, essentials and things people no longer need.</span></button>
-      <button class="typecard t-service" data-type="service"><b>Book a service</b><span>Mowing, cleaning, moving, assembly and more.</span></button>
+      <button class="typecard t-rent" data-type="hire"><b>Hire</b><span>Hire tools and gear, or hire someone for a job: mowing, cleaning, moving and more.</span></button>
     </div>
     <div id="homeRails"></div>`;
   $("#homeSearch").onsubmit = (e) => { e.preventDefault(); startSearch({ q: $("#hq").value }); };
@@ -84,7 +83,7 @@ export function startSearch(patch) {
 }
 function homeRails() {
   const all = active(), loc = S.loc;
-  if (!all.length) return `<div class="section"><div class="empty"><h3>No listings yet</h3><p class="muted">Be the first in your area. List something to hire, sell or a service you offer.</p>${S.user && getMode() === "buyer" ? "" : `<a class="btn primary" href="#list">+ List something</a>`}</div></div>`;
+  if (!all.length) return `<div class="section"><div class="empty"><h3>No listings yet</h3><p class="muted">${S.user && getMode() === "buyer" ? "Nothing to buy or hire near you yet. Check back soon." : "Be the first in your area: list something to sell or hire out."}</p>${S.user && getMode() === "buyer" ? "" : `<a class="btn primary" href="#list">+ List something</a>`}</div></div>`;
   const near = (l) => !S.search.radius || !loc || (km(loc, l) ?? 0) <= S.search.radius;
   const pool = all.filter(near);
   const nowList = pool.filter(isAvailNow).sort((a, b) => (km(loc, a) ?? 0) - (km(loc, b) ?? 0)).slice(0, 12);
@@ -108,7 +107,7 @@ export function renderSearch() {
     <form class="searchbar" id="sForm" role="search"><input id="sq" type="search" value="${esc(f.q)}" placeholder="What do you need?" aria-label="Search"><button class="btn primary">Search</button></form>
     <div class="hints" id="hints"></div>
     ${locBar()}
-    <div class="chips" id="typeChips">${[["all", "Everything"], ["rent", "Hire"], ["buy", "Buy"], ["service", "Services"]].map(([k, t]) => `<button class="chip" data-t="${k}" aria-pressed="${f.type === k}">${t}</button>`).join("")}
+    <div class="chips" id="typeChips">${[["all", "Everything"], ["buy", "Buy"], ["hire", "Hire"]].map(([k, t]) => `<button class="chip" data-t="${k}" aria-pressed="${f.type === k}">${t}</button>`).join("")}
       <button class="chip" id="nowChip" aria-pressed="${f.when === "now"}">Available now</button>
       <button class="chip" id="moreF" aria-expanded="false">More filters</button></div>
     <div class="filters hide" id="filters">
@@ -155,6 +154,8 @@ export function renderSearch() {
 }
 
 // "Similar items": listings close to what you searched for (same category, similar words, near spellings).
+// For buyers, "Hire" covers hiring an item and hiring someone for a job (services).
+const typeMatch = (want, have) => !want || want === "all" || want === have || (want === "hire" && (have === "rent" || have === "service"));
 function editDist1(a, b) {
   if (Math.abs(a.length - b.length) > 1) return false;
   let i = 0, j = 0, diff = 0;
@@ -180,7 +181,7 @@ function similarResults(rows, p) {
       if (titleWords.some((t) => t.startsWith(w.slice(0, 4)) || w.startsWith(t.slice(0, 4)))) s += 3;
       else if (w.length >= 4 && titleWords.some((t) => editDist1(t, w))) s += 3;
     }
-    if (S.search.type !== "all" && l.type === S.search.type) s += 1;
+    if (S.search.type !== "all" && typeMatch(S.search.type, l.type)) s += 1;
     if (s < 3) continue;
     const d = km(S.loc, l);
     if (S.loc && S.search.radius && d != null && d > S.search.radius * 2) continue;
@@ -198,7 +199,7 @@ function results() {
   const min = f.min ? Math.round(+f.min * 100) : null, max = f.max ? Math.round(+f.max * 100) : null;
   const rows = [];
   for (const l of active()) {
-    if (f.type !== "all" && l.type !== f.type) continue;
+    if (!typeMatch(f.type, l.type)) continue;
     if (f.when === "now" && !isAvailNow(l)) continue;
     if (f.when === "today" && !isAvailToday(l)) continue;
     if (f.cat !== "all" && l.category !== f.cat) continue;
@@ -331,7 +332,7 @@ export async function openItem(id) {
   const revs = S.reviews.filter((x) => x.revieweeId === l.providerId && x.role !== "provider").sort((a, b) => b.createdAt - a.createdAt).slice(0, 3);
   const facts = [];
   if (l.original) facts.push(["Genuine?", `The seller says this is an original, genuine item${l.originalNote ? `: ${esc(l.originalNote)}` : "."}<br><span class="muted small">Not checked by AAT. Ask to see the receipt or serial number before you pay, and report fakes.</span>`]);
-  facts.push([l.type === "service" ? "Service rating" : "Item rating", ir.count ? stars(ir.avg, ir.count) : `<span class="muted">No ratings yet</span>`]);
+  facts.push(["Rating", ir.count ? stars(ir.avg, ir.count) : `<span class="muted">No ratings yet</span>`]);
   if (l.condition && l.type !== "service") facts.push(["Condition", esc(l.condition)]);
   if (l.type === "buy") { facts.push(["In stock", `${esc(l.quantity)}${l.unit ? " × " + esc(l.unit) : ""}`]); }
   if (l.consumable) {
